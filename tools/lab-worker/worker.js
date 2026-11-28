@@ -17,9 +17,13 @@ export default {
     const ip=request.headers.get('CF-Connecting-IP'); if(!ip) return json({error:'Не удалось проверить лимит.'},403);
     const bytes=await crypto.subtle.digest('SHA-256',new TextEncoder().encode(ip + ':' + new Date().toISOString().slice(0,10)));
     const hash=Array.from(new Uint8Array(bytes),x=>x.toString(16).padStart(2,'0')).join('');
-    const limiter=env.LIMITER.get(env.LIMITER.idFromName('global'));
-    const allowed=await limiter.fetch('https://limiter/check',{method:'POST',body:JSON.stringify({hash})});
-    if(!allowed.ok) return json({error:'Лимит запросов исчерпан. Попробуй завтра.'},429);
+    // Reserve the shared daily budget atomically before the per-IP limit.
+    const day=new Date().toISOString().slice(0,10);
+    try {
+      await env.LIMITS.prepare('DELETE FROM counts WHERE day < ?').bind(day).run();
+      const reserve=async (key, limit)=>env.LIMITS.prepare('INSERT INTO counts(day,key,n) VALUES(?,?,1) ON CONFLICT(day,key) DO UPDATE SET n=n+1 WHERE n < ? RETURNING n').bind(day,key,limit).first();
+      if (!await reserve('global',100) || !await reserve(hash,5)) return json({error:'Лимит запросов исчерпан. Попробуй завтра.'},429);
+    } catch {return json({error:'Проводник временно недоступен. Попробуй позже.'},503)}
     try {
       const response=await fetch('https://rus-gpt.com/api/v1/chat/completions',{method:'POST',headers:{'Authorization':`Bearer ${env.RUS_GPT_API_KEY}`,'Content-Type':'application/json'},body:JSON.stringify({model:'qwen/qwen3.8-omni-flash',messages:[{role:'system',content:'Ты доброжелательный ИИ-проводник по саморефлексии для новичков. Отвечай по-русски, кратко и понятно. Предложи 1-2 открытых вопроса и один небольшой добровольный шаг. Не ставь диагнозы, не определяй тип личности как факт, не обещай лечения или изменения убеждений. Не проводи глубокие травматические практики, гипноз или медитации. При признаках непосредственной опасности призови обратиться в экстренные службы и к близкому человеку. Не проси имён и личных данных.'},{role:'user',content:message}],max_tokens:400,temperature:0.5}),signal:AbortSignal.timeout(25000)});
       if(!response.ok) return json({error:'Проводник временно недоступен. Попробуй позже.'},502);
@@ -29,7 +33,3 @@ export default {
     } catch {return json({error:'Проводник временно недоступен. Попробуй позже.'},502)}
   }
 };
-export class Limiter {
-  constructor(state){this.state=state}
-  async fetch(request){const {hash}=await request.json(); const day=new Date().toISOString().slice(0,10); const allowed=await this.state.storage.transaction(async tx=>{let record=await tx.get('counts'); if(!record||record.day!==day)record={day,total:0,users:{}}; if(record.total>=100||(record.users[hash]||0)>=5)return false;record.total++;record.users[hash]=(record.users[hash]||0)+1;await tx.put('counts',record);return true});return new Response(null,{status:allowed?204:429})}
-}
