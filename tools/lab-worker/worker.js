@@ -4,7 +4,7 @@ const json = (body, status = 200) => new Response(JSON.stringify(body), { status
 export default {
   async fetch(request, env) {
     const origin = request.headers.get('Origin');
-    if (![ORIGIN, 'https://bc542e9c-d3d7-4a3f-8e65-2a69b0abcd50.selstorage.ru'].includes(origin)) return json({error:'Недопустимый источник запроса.'}, 403);
+    if (![ORIGIN, 'https://bc542e9c-d3d7-4a3f-8e65-2a69b0abcd50.selstorage.ru', 'https://andrjur.sourcecraft.site'].includes(origin)) return json({error:'Недопустимый источник запроса.'}, 403);
     const response = await handle(request, env);
     const out = new Response(response.body, response);
     out.headers.set('Access-Control-Allow-Origin', origin);
