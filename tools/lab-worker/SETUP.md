@@ -1,6 +1,6 @@
 # Лаборатория: серверная функция
 
-Worker indikov-laboratory размещён отдельно от GitHub Pages. Рабочая база indikov-laboratory-limits привязана как LIMITS и содержит таблицу counts (day TEXT, key TEXT, n INTEGER, первичный ключ day,key). В имени Worker и базы нет пробела: indikov записано здесь раздельно только для ясности, точные имена указаны в wrangler.toml.
+Worker indikov-laboratory размещён отдельно от GitHub Pages. Рабочая база indikov-laboratory-limits привязана как LIMITS и содержит таблицу counts (day TEXT, key TEXT, n INTEGER, первичный ключ day,key). Точные имена и привязка указаны в wrangler.toml.
 
 В Cloudflare Dashboard откройте Workers & Pages → indikov-laboratory → Settings → Runtime variables and secrets → Add variable, выберите Secret и задайте имя RUS_GPT_API_KEY. Значение вводится только непосредственно в Cloudflare. Не добавляйте его в репозиторий или чат. Сохраните и разверните изменения.
 
