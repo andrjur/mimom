@@ -1,9 +1,47 @@
 ---
 layout: default
-title: "Инструменты для жизни: разборы и упражнения"
-description: "Не получается начать, трудно выбрать, после разговора не отпускает? Найдите разбор своей ситуации и попробуйте бесплатное упражнение."
+title: "Авторский блог: найдите текст под свою задачу"
+description: "Личные истории, выбор, общение, типологии, ИИ и учёба. Выберите тему, прочитайте разбор и попробуйте следующий шаг."
 ---
-<main class="article-listing" id="main-content"><header class="listing-hero"><div class="readingWrap"><p class="overline">ИНСТРУМЕНТЫ ДЛЯ ЖИЗНИ</p><h1>Узнайте свою ситуацию.<br>Попробуйте инструмент.</h1><p>Десять новых разборов: узнаваемая задача, объяснение на примере и упражнение. Начать можно прямо на странице, без регистрации.</p><div class="topicLinks"><a href="#feeling">Переживания и общение</a><a href="#action">Действия и выбор</a><a href="#learning">Обучение и ИИ</a><a href="#archive">Архив</a></div></div></header>
-{% assign categories = "feeling,action,learning" | split: "," %}
-{% for topic in categories %}<section class="listing-section readingWrap" id="{{ topic }}"><h2>{% if topic == 'feeling' %}Переживания и общение{% elsif topic == 'action' %}Действия и выбор{% else %}Обучение и ИИ{% endif %}</h2><div class="article-grid">{% for post in site.posts %}{% if post.funnel == true and post.topic == topic %}<a class="article-card" href="{{ post.url }}"><img src="{{ post.image }}" alt="" loading="lazy" width="1200" height="630"><span>{{ post.category }} · {{ post.reading_time }} мин</span><h3>{{ post.title }}</h3><p>{{ post.description }}</p><strong>Разбор и упражнение →</strong></a>{% endif %}{% endfor %}</div></section>{% endfor %}
-<section class="listing-section readingWrap" id="archive"><p class="overline">АРХИВ</p><h2>Типологии, мышление и практика</h2><div class="article-grid">{% for post in site.posts %}{% unless post.funnel or post.unlisted %}<a class="article-card" href="{{ post.url }}">{% if post.image %}<img src="{{ post.image }}" alt="" loading="lazy">{% endif %}<span>{{ post.category | default: "Разбор" }}</span><h3>{{ post.title }}</h3><p>{{ post.description }}</p><strong>Читать →</strong></a>{% endunless %}{% endfor %}</div></section></main>
+<main id="main-content" class="articleLibrary" data-article-library>
+ <div class="libraryWrap">
+  <header class="libraryHero"><p class="overline">Авторский блог Андрея Индыкова</p><h1>Есть вопрос.<br>С чего разобраться?</h1><p>Откладываете важное, ищете свой способ учиться или просто хотите лучше понять себя? Здесь я собираю истории, наблюдения и инструменты, которые можно проверить на собственном опыте.</p></header>
+  <div class="libraryTools" data-library-tools hidden>
+   <div class="libraryFilters" role="group" aria-label="Темы статей">
+    <button type="button" data-topic="all" aria-pressed="true">Все</button>
+    <button type="button" data-topic="action" aria-pressed="false">Откладывание и выбор</button>
+    <button type="button" data-topic="learning" aria-pressed="false">ИИ и учёба</button>
+    <button type="button" data-topic="self" aria-pressed="false">Типологии</button>
+    <button type="button" data-topic="personal" aria-pressed="false">Личный опыт</button>
+    <button type="button" data-topic="relationships" aria-pressed="false">Общение</button>
+   </div>
+   <label class="librarySearch">Или найдите по слову<input type="search" data-library-search placeholder="Например, выбор, энергия, учёба" autocomplete="off"></label>
+  </div>
+  <div class="libraryColumns">
+   <section aria-label="Статьи">
+    <p class="libraryCount" role="status" aria-live="polite" data-library-count></p>
+    <p data-library-empty hidden>По этому запросу статей не нашлось. Попробуйте другую тему или более короткое слово.</p>
+    <div class="libraryGrid">
+    {% for post in site.posts %}{% unless post.unlisted %}
+     <article class="libraryCard" data-library-card data-topics="{{ post.library_topics | default: 'self' }}">
+      {% if post.image %}<a class="libraryPicture" href="{{ post.url }}" tabindex="-1" aria-hidden="true"><img src="{{ post.image_thumb | default: post.image }}" {% if post.image_thumb %}srcset="{{ post.image_thumb }} 768w, {{ post.image }} 1536w" sizes="(max-width:700px) calc(100vw - 40px), (max-width:1050px) calc(50vw - 50px), 410px"{% endif %} alt="" width="1536" height="1024" loading="lazy" decoding="async"></a>{% endif %}
+      <p class="libraryMeta"><span>{{ post.category | default: 'Заметка' }}</span>{% if post.has_practice %}<span class="libraryPractice">С практикой</span>{% endif %}{% if post.reading_time %}<span>{{ post.reading_time }} мин чтения</span>{% endif %}</p>
+      <h2><a href="{{ post.url }}">{{ post.library_title | default: post.title }}</a></h2>
+      <p class="libraryExcerpt">{{ post.description | escape }}</p>
+      <a class="libraryRead" href="{{ post.url }}">Читать статью →</a>
+     </article>
+    {% endunless %}{% endfor %}
+    </div>
+   </section>
+   <aside class="libraryAuthor" aria-label="Попробовать на своей задаче">
+    <div class="libraryAuthorIdentity"><img src="/andrey-vk.png" width="72" height="72" alt="Андрей Индыков" decoding="async"><div><strong>Андрей Индыков</strong><span>Автор этого блога</span></div></div>
+    <p class="overline">От чтения к своей задаче</p><h2>А если попробовать<br>на себе?</h2>
+    <p>Не хочется просто читать? Возьмите одну свою задачу и попробуйте разобраться с ней в ИИ-проводнике. На первый шаг хватит пяти минут.</p>
+    <a class="btn primary" href="/laboratory/?entry=articles-sidebar">Попробовать бесплатно</a>
+    <a class="libraryAuthorLink" href="https://t.me/andreyjurievich">Или написать мне в Telegram →</a>
+   </aside>
+  </div>
+  <section class="libraryNext" aria-labelledby="library-next-title"><div><p class="overline">Когда хочется пойти дальше</p><h2 id="library-next-title">Ваша ситуация<br>не укладывается в статью?</h2><p>Можно разобрать её в лаборатории или обсудить лично. Возьмите один эпизод, который повторяется, и начните с него.</p></div><div class="routeActions"><a class="btn primary" href="/laboratory/?entry=articles-bottom">Попробовать бесплатно</a><a class="btn line" href="https://t.me/andreyjurievich">Написать мне</a></div></section>
+ </div>
+</main>
+<script defer src="/assets/article-library.js?v=20261130"></script>
