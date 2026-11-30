@@ -11,6 +11,8 @@ import urllib.error
 import urllib.request
 
 TOKEN = os.environ.get('TELEGRAM_BOT_TOKEN', '').strip()
+RELAY_URL = os.environ.get('TELEGRAM_RELAY_URL', '').strip().rstrip('/')
+RELAY_SECRET = os.environ.get('TELEGRAM_RELAY_SECRET', '').strip()
 OWNER_ID = os.environ.get('TELEGRAM_BUSINESS_OWNER_ID', '').strip()
 DB_PATH = os.environ.get('TELEGRAM_STATE_DB', '/var/lib/indikov-telegram-business/state.sqlite3')
 CONFIG = os.environ.get('TELEGRAM_KEYWORDS_FILE', '/etc/indikov-telegram-business-keywords.json')
@@ -23,8 +25,15 @@ class ApiError(Exception):
 
 def api(method, params=None):
     data = json.dumps(params or {}, ensure_ascii=False).encode('utf-8')
-    req = urllib.request.Request('https://api.telegram.org/bot' + TOKEN + '/' + method,
-                                 data=data, headers={'Content-Type':'application/json'})
+    headers = {'Content-Type':'application/json'}
+    if RELAY_URL:
+        if not RELAY_URL.startswith('https://') or len(RELAY_SECRET) < 32:
+            raise ApiError('Relay configuration invalid')
+        url = RELAY_URL + '/' + method
+        headers.update({'X-Bot-Token': TOKEN, 'X-Relay-Secret': RELAY_SECRET})
+    else:
+        url = 'https://api.telegram.org/bot' + TOKEN + '/' + method
+    req = urllib.request.Request(url, data=data, headers=headers)
     try:
         with urllib.request.urlopen(req, timeout=40) as res:
             result = json.load(res)
