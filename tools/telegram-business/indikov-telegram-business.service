@@ -1,0 +1,23 @@
+[Unit]
+Description=Telegram Business keyword replies
+Wants=network-online.target
+After=network-online.target
+[Service]
+Type=simple
+User=indikov-telegram
+Group=indikov-telegram
+EnvironmentFile=/etc/indikov-telegram-business.env
+Environment=PYTHONUNBUFFERED=1
+Environment=TELEGRAM_STATE_DB=/var/lib/indikov-telegram-business/state.sqlite3
+Environment=TELEGRAM_KEYWORDS_FILE=/etc/indikov-telegram-business-keywords.json
+WorkingDirectory=/opt/indikov-telegram-business
+ExecStart=/usr/bin/python3 /opt/indikov-telegram-business/bot.py
+Restart=on-failure
+RestartSec=15
+NoNewPrivileges=true
+PrivateTmp=true
+ProtectSystem=strict
+ProtectHome=true
+ReadWritePaths=/var/lib/indikov-telegram-business
+[Install]
+WantedBy=multi-user.target
