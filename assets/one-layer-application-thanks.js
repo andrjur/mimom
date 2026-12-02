@@ -1,0 +1,1 @@
+(()=>{const q=new URLSearchParams(location.search);if(q.get('entry')!=='one-layer')return;const a=document.querySelector('[data-one-layer-thanks]'),b=document.querySelector('[data-default-thanks]');if(a)a.hidden=false;if(b)b.hidden=true;})();
