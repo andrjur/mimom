@@ -91,7 +91,7 @@
 | test_youtube_sources.py | Модуль локального бота. | YouTubeTests |
 | text_providers.py | Explicit text-only providers. Secrets never appear in diagnostics or URLs. | env_key, model_options, model_for, requires_personal, refresh_prices, settings |
 | text_skill_library.py | Select local skill instructions for a text-only provider; never execute helpers. | tokens, load, command, select, bundle, audit |
-| usage_stats.py | Private numerical telemetry. Owner-only commands; no prompts, keys or raw logs. | db, identifier, normalize, begin, finish, record_call, safe_call, capture_codex, stamp, import_durations, totals, number, token_lines, action_summary, duration, queue_created, task_report, report, command, notify_owner, safe_begin, safe_finish, recover_interrupted |
+| usage_stats.py | Private numerical telemetry. Owner-only commands; no prompts, keys or raw logs. | db, identifier, normalize, begin, finish, record_call, safe_call, capture_codex, stamp, import_durations, totals, number, token_lines, action_summary, duration, queue_created, task_report, report, command, prepare_notification, pending_notifications, notification_inflight, notify_owner, safe_begin, safe_finish, recover_interrupted |
 | vk_sources.py | Bounded public VK clip/video input: local speech, sampled frames, Knyazev text analysis. | video_ids, download, sample_frames, analyse, prepare |
 | voice_preferences.py | Persistent reply voice preference; incoming speech recognition stays enabled. | observe, command, allowed |
 | youtube_sources.py | Free transcript-first YouTube input, bounded local ASR fallback, per-user cache. | check_dependencies, video_ids, caption_text, api_transcript, ytdlp, fetch, prepare |

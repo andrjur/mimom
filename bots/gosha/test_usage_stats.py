@@ -78,6 +78,41 @@ class UsageTests(unittest.TestCase):
             with stats.db(self.root) as con:row=con.execute('SELECT status FROM notifications WHERE id=?',(handle[0],)).fetchone()
             self.assertEqual(row[0],'unknown' if failed else 'sent')
 
+    def test_prepared_notification_survives_restart_and_is_sent_once(self):
+        handle=stats.begin(self.root,'queue-81',1)
+        stats.record_call(self.root,'queue-81',1,'api','test',dict(input_tokens=4,output_tokens=2))
+        stats.finish(self.root,handle,'completed')
+        self.assertTrue(stats.prepare_notification(self.root,1,handle,'queue-81'))
+        self.assertTrue(stats.notification_inflight(self.root))
+        stats.recover_interrupted(self.root)
+        self.assertEqual(stats.pending_notifications(self.root),[(handle[0],'queue-81')])
+        send=Mock(return_value={'message_id':81})
+        stats.notify_owner(self.root,1,handle,'queue-81',send)
+        stats.notify_owner(self.root,1,handle,'queue-81',send)
+        self.assertEqual(send.call_count,1)
+        self.assertFalse(stats.notification_inflight(self.root))
+
+    def test_interrupted_send_is_unknown_and_opt_out_cancels_ready(self):
+        handles=[]
+        for job in ['queue-82','queue-83']:
+            handle=stats.begin(self.root,job,1)
+            stats.record_call(self.root,job,1,'api','test',dict(input_tokens=4,output_tokens=2))
+            stats.finish(self.root,handle,'completed')
+            stats.prepare_notification(self.root,1,handle,job)
+            handles.append(handle)
+        with stats.db(self.root) as con:
+            con.execute("UPDATE notifications SET status='sending' WHERE id=?",(handles[0][0],))
+        stats.recover_interrupted(self.root)
+        send=Mock()
+        stats.notify_owner(self.root,1,handles[0],'queue-82',send)
+        send.assert_not_called()
+        stats.command(self.root,1,1,'private','/stats off',1)
+        self.assertEqual(stats.pending_notifications(self.root),[])
+        self.assertFalse(stats.notification_inflight(self.root))
+        with stats.db(self.root) as con:
+            states=[row[0] for row in con.execute('SELECT status FROM notifications ORDER BY job')]
+        self.assertEqual(states,['unknown','cancelled'])
+
     def test_direct_command_explicitly_reports_zero_not_unknown(self):
         handle=stats.begin(self.root,'calendar-1',1,'calendar');stats.finish(self.root,handle,'completed')
         report=stats.task_report(self.root,'calendar-1')

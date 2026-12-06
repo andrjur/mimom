@@ -12,6 +12,7 @@ ROOT = Path(__file__).resolve().parent
 sys.path.insert(0, str(ROOT / 'bot-maintenance-deps'))
 import psutil
 from bot_lifecycle import preflight, launch
+import usage_stats
 
 REQUEST_JOB = (sys.argv[sys.argv.index('--job') + 1] if '--job' in sys.argv
                else 'f43aaf0000a047528549a822fc569c41')
@@ -75,7 +76,7 @@ def main():
             # Freeze new queue claims until the idle bot has exited.
             db.execute('BEGIN IMMEDIATE')
             active = db.execute("SELECT count(*) FROM tasks WHERE status='running'").fetchone()[0]
-            if active:
+            if active or usage_stats.notification_inflight(ROOT):
                 db.rollback()
             else:
                 process = verify(pid, created)

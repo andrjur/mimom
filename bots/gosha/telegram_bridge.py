@@ -620,6 +620,11 @@ receipts = Receipts(ROOT)
 
 def notify_usage(handle, job):
     if handle is None: return
+    try:
+        if not usage_stats.prepare_notification(ROOT,state.get('owner'),handle,job): return
+    except Exception:
+        log_poll('private usage notification preparation unavailable')
+        return
     def deliver_stats():
         try:
             usage_stats.notify_owner(ROOT, state.get('owner'), handle, job,
@@ -1021,6 +1026,11 @@ def process_update(update):
 
 start_reporter()
 log_poll('bot started features=durable_queue,rich_markdown,outgoing_audit,proactive,message_batching_configurable_60s source_sha256=' + digest(pathlib.Path(__file__))[:16])
+try:
+    for pending_id,pending_job in usage_stats.pending_notifications(ROOT):
+        notify_usage((pending_id,0),pending_job)
+except Exception:
+    log_poll('private usage notification recovery unavailable')
 threading.Thread(target=queue_worker, daemon=True, name='task-queue').start()
 calendar_service.start()
 crm_service.start()

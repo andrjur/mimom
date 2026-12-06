@@ -33,6 +33,8 @@ def db(root=ROOT):
             connection.execute('CREATE INDEX IF NOT EXISTS calls_job ON calls(job)')
             connection.execute('CREATE TABLE IF NOT EXISTS preferences(name TEXT PRIMARY KEY,value TEXT NOT NULL)')
             connection.execute('CREATE TABLE IF NOT EXISTS notifications(id TEXT PRIMARY KEY,status TEXT NOT NULL,message_id INTEGER)')
+            if 'job' not in {row[1] for row in connection.execute('PRAGMA table_info(notifications)')}:
+                connection.execute('ALTER TABLE notifications ADD COLUMN job TEXT')
             yield connection
     finally:
         connection.close()
@@ -292,6 +294,7 @@ def command(root, user, chat, chat_type, text, owner):
     if tail in (['on'], ['off']):
         with db(root) as con:
             con.execute('INSERT OR REPLACE INTO preferences VALUES (?,?)', ('notifications', tail[0]))
+            if tail[0]=='off': con.execute("UPDATE notifications SET status='cancelled' WHERE status='ready'")
         return 'Личные отчёты о задачах: ' + ('включены.' if tail[0] == 'on' else 'выключены. Команда /stats продолжает работать.')
     if tail == ['last']:
         with db(root) as con: row = con.execute('SELECT job FROM runs ORDER BY started DESC LIMIT 1').fetchone()
@@ -306,16 +309,41 @@ def command(root, user, chat, chat_type, text, owner):
     return 'Команды: /stats, /stats 7, /stats 30, /stats all, /stats last, /stats task 284, /stats on, /stats off.'
 
 
-def notify_owner(root, owner, handle, job, invoke):
-    if owner is None: return
+def prepare_notification(root, owner, handle, job):
+    """Persist before starting the background sender or finishing a queue task."""
+    if owner is None or handle is None: return False
     report=task_report(root,job)
-    if not report:return
+    if not report:return False
     key = handle[0]
     with db(root) as con:
         pref = con.execute("SELECT value FROM preferences WHERE name='notifications'").fetchone()
-        if pref and pref[0] == 'off': return
-        if con.execute('SELECT 1 FROM notifications WHERE id=?', (key,)).fetchone(): return
-        con.execute('INSERT INTO notifications VALUES (?, ?, NULL)', (key, 'sending'))
+        if pref and pref[0] == 'off':
+            con.execute("UPDATE notifications SET status='cancelled' WHERE id=? AND status='ready'",(key,))
+            return False
+        con.execute('INSERT OR IGNORE INTO notifications(id,status,message_id,job) VALUES (?, ?, NULL, ?)',
+                    (key, 'ready', identifier(job)))
+        row=con.execute('SELECT status FROM notifications WHERE id=?',(key,)).fetchone()
+        return bool(row and row[0]=='ready')
+
+
+def pending_notifications(root):
+    with db(root) as con:
+        return [(row['id'],row['job']) for row in con.execute(
+            "SELECT id,job FROM notifications WHERE status='ready' AND job IS NOT NULL")]
+
+
+def notification_inflight(root):
+    with db(root) as con:
+        return bool(con.execute("SELECT 1 FROM notifications WHERE status IN ('ready','sending') LIMIT 1").fetchone())
+
+
+def notify_owner(root, owner, handle, job, invoke):
+    if not prepare_notification(root,owner,handle,job): return
+    report=task_report(root,job)
+    key=handle[0]
+    with db(root) as con:
+        claimed=con.execute("UPDATE notifications SET status='sending' WHERE id=? AND status='ready'",(key,)).rowcount
+        if not claimed:return
     try:
         result = invoke(owner, report)
         message_id = result.get('message_id') if isinstance(result, dict) else None
@@ -341,6 +369,9 @@ def recover_interrupted(root=ROOT):
     # Called once before any worker starts. An unfinished old run has unknown end time.
     with db(root) as con:
         con.execute("UPDATE runs SET status='interrupted' WHERE status='running'")
+        # A terminated HTTP request may already have reached Telegram. Never
+        # replay it automatically; only never-started ready entries are resumed.
+        con.execute("UPDATE notifications SET status='unknown' WHERE status='sending'")
 
 
 if __name__ == '__main__':
