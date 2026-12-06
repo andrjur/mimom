@@ -460,6 +460,11 @@ def run(chat, prompt, attachment=None, voice_reply=False, approved_publication=N
             log_poll('media plan capture unavailable')
         prompt += browser_sources.context(scope_input)
         text_prompt = prompt
+        if str(chat)==str(state.get('owner')):
+            prompt += ('\nЕсли по просьбе владельца ссылаешься на работу в другом чате Codex, '
+                       'укажи точный проверенный заголовок чата, его thread ID, дату последнего относящегося результата '
+                       'и полный путь готового файла. Не ограничивайся словами «в другом окне». '
+                       'Чтение журнала не является продолжением того чата; не утверждай передачу задания без подтверждения.')
         if not lesson:
             context_history.remember_thread(ROOT, chat, 'previous', account.get('thread'))
             # Keep the long account session; retries retain their own checkpoints.
