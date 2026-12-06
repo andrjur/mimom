@@ -1,0 +1,34 @@
+[Unit]
+Description=Savva private cloud assistant
+After=network-online.target indikov-bot-proxy.service
+Wants=network-online.target
+Requires=indikov-bot-proxy.service
+StartLimitIntervalSec=300
+StartLimitBurst=5
+
+[Service]
+Type=simple
+DynamicUser=yes
+StateDirectory=savva-cloud
+StateDirectoryMode=0700
+LoadCredential=bot.env:/etc/savva-cloud/bot.env
+ExecStart=/usr/bin/python3 /opt/savva-cloud/bot.py --env %d/bot.env
+Restart=on-failure
+RestartSec=15
+NoNewPrivileges=yes
+PrivateTmp=yes
+PrivateDevices=yes
+ProtectSystem=strict
+ProtectHome=yes
+RestrictAddressFamilies=AF_INET AF_INET6 AF_UNIX
+MemoryHigh=96M
+MemoryMax=128M
+CPUQuota=25%
+TasksMax=32
+UMask=0077
+Environment=PYTHONUNBUFFERED=1
+LogRateLimitIntervalSec=60
+LogRateLimitBurst=15
+
+[Install]
+WantedBy=multi-user.target
