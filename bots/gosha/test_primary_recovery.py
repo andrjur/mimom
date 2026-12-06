@@ -52,6 +52,33 @@ class PrimaryRecoveryTests(unittest.TestCase):
         reader = Mock(side_effect=RuntimeError('offline'))
         self.assertEqual(recovery.plan(self.root, now=self.now, reader=reader), (1900, False))
 
+    def test_confirmed_exhaustion_uses_cache_and_recovers_after_refresh(self):
+        path=self.root/'codex-rate-limits.json'
+        path.write_text(json.dumps({'observed_at':1000,'windows':{'primary':{'usedPercent':100,'resetsAt':2000}}}))
+        reader=Mock(return_value={'primary':{'usedPercent':10,'resetsAt':2000}})
+        self.assertTrue(recovery.known_exhausted(self.root,1030,reader));reader.assert_not_called()
+        self.assertFalse(recovery.known_exhausted(self.root,1070,reader));reader.assert_called_once()
+
+    def test_lesson_tries_three_economical_models_without_duplicate_primary_job(self):
+        import ast
+        from types import SimpleNamespace
+        import context_budget,reliable_delivery
+        source=Path(__file__).with_name('telegram_bridge.py').read_text(encoding='utf-8')
+        fn=next(node for node in ast.parse(source).body if isinstance(node,ast.FunctionDef) and node.name=='reserve_result')
+        generate=Mock(side_effect=[RuntimeError('offline'),RuntimeError('offline'),'Готовый текст'])
+        queue=Mock()
+        env=dict(ROOT=self.root,json=json,prompt_lessons=SimpleNamespace(MARKER='/prompt-lesson'),
+            reliable_delivery=SimpleNamespace(local=SimpleNamespace(task_id=1),atomic_json=reliable_delivery.atomic_json),
+            primary_recovery=recovery,queue=queue,record=Mock(),deliver_result=Mock(),log_poll=Mock(),
+            RetryTask=reliable_delivery.RetryTask,knyazev_fallback=SimpleNamespace(generate=generate,
+                context_budget=context_budget,text_providers=SimpleNamespace(model_for=lambda *a:'qwen/qwen3.8-flash')))
+        exec(compile(ast.Module(body=[fn],type_ignores=[]),'<reserve>', 'exec'),env)
+        answer=env['reserve_result'](1,{},'/prompt-lesson\nData','/prompt-lesson\nData',self.root,'scheduled text lesson')
+        self.assertEqual(answer,'Готовый текст')
+        self.assertEqual([call.kwargs['model_override'] for call in generate.call_args_list],
+            ['deepseek-v4-flash','glm-5.3-flash','minimax-2.7'])
+        queue.schedule_primary.assert_not_called()
+
     def test_followup_persists_exact_payload_and_is_created_once(self):
         path = self.root / 'queue.db'
         q = TaskQueue(path, clock=lambda: self.now)

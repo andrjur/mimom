@@ -1,0 +1,56 @@
+import unittest
+import compact_io
+import json
+from pathlib import Path
+import tempfile
+import codex_usage_session as sessions
+
+
+class CompactTests(unittest.TestCase):
+    def row(self, stage, incoming, outgoing, source='main'):
+        return dict(stage=stage,input_tokens=incoming,output_tokens=outgoing,source=source)
+
+    def test_big_hides_medium_but_not_child_or_zeros(self):
+        rows=[self.row('skills',40000,5),self.row('wait',3000,10),
+              self.row('image_child',3000,8000,'subagent'),self.row('child',0,0,'subagent')]
+        text='\n'.join(compact_io.lines(rows))
+        self.assertIn('40k/5',text);self.assertNotIn('ожидание',text)
+        self.assertIn('подагент проверки изображений I/O 3k/8k',text)
+        self.assertIn('подагент I/O 0/0',text)
+
+    def test_medium_boundary_grouped_usage_and_unknown_not_zero(self):
+        self.assertEqual(compact_io.lines([self.row('answer',2999,20)]),[])
+        self.assertIn('3k/20',compact_io.lines([self.row('answer',3000,20)])[0])
+        self.assertIn('40k/10',compact_io.lines([self.row('wait',20000,5)]*2)[0])
+        self.assertIn('?/?',compact_io.lines([self.row('child',None,None,'subagent')])[0])
+
+    def test_inventory_preserves_zero_calls_and_never_uses_parent_usage(self):
+        rows=[dict(tool='exec',stage='skills',input_tokens=0,output_tokens=0)]*2
+        self.assertEqual(compact_io.inventory_line(rows),'2 toolcalling: чтение инструкций ×2 I/O 0/0')
+        self.assertEqual(compact_io.amount(1521024),'1.521M')
+        self.assertEqual(compact_io.amount(10288),'10.3k')
+        self.assertIn('0/0',compact_io.inventory_line([dict(tool='wait',stage='wait',input_tokens=0,output_tokens=0)]))
+
+    def test_exact_response_usage_and_linked_child_not_thread_total(self):
+        with tempfile.TemporaryDirectory() as folder:
+            root=Path(folder)
+            child='12345678-1234-1234-1234-123456789012'
+            parent=root/'parent.jsonl'
+            prompt=sessions.MARKER+str(root/'telegram-jobs/queue-1/output')+'. Не сохраняй промежуточные файлы.'
+            events=[{'type':'response_item','payload':{'role':'user','content':[{'type':'input_text','text':prompt}]}},
+                {'type':'response_item','payload':{'type':'function_call','name':'spawn_agent','call_id':'spawn-1','arguments':'check image'}},
+                {'type':'token_usage_record','payload':{'response_id':'r1','usage':{'input_tokens':40000,'output_tokens':20},'thread_token_usage':{'input_tokens':9000000}}},
+                {'type':'response_item','payload':{'type':'function_call_output','call_id':'spawn-1','output':json.dumps({'agent_id':child})}},
+                {'type':'event_msg','payload':{'type':'task_complete'}}]
+            parent.write_text('\n'.join(map(json.dumps,events)))
+            (root/('rollout-'+child+'.jsonl')).write_text(json.dumps({'type':'token_usage_record','payload':{
+                'response_id':'child-response','usage':{'input_tokens':3000,'output_tokens':8000},
+                'thread_token_usage':{'input_tokens':88888888}}}))
+            actions=sessions.observable_actions(root,'queue-1','',{'path':parent,'offset':0},sessions=root)
+            rows=actions['stages']
+            self.assertEqual(rows[0]['input_tokens'],40000)
+            self.assertEqual(rows[1]['input_tokens'],3000)
+            self.assertIn('подагент проверки изображений I/O 3k/8k','\n'.join(compact_io.lines(rows)))
+
+
+if __name__=='__main__':unittest.main()

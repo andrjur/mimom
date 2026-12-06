@@ -24,7 +24,9 @@ SYSTEM=('Ты текстовый помощник Гоша. Продолжай �
 def quota_error(text):
     return bool(re.search(r'usage[_ ]limit[_ ]reached|you.{0,12}hit.{0,20}usage limit|'
         r'usage limit.{0,30}(reached|exceeded)|insufficient_quota|quota.{0,20}exceeded|'
-        r'rate[_ ]limit[_ ]exceeded|too many requests|\b429\b',text,re.I))
+        r'rate[_ ]limit[_ ]exceeded|too many requests|\b429\b|'
+        r'(?:subscription|paid plan).{0,30}(?:expired|inactive)|'
+        r'(?:access|authentication) token.{0,30}expired|not signed in|please.{0,12}sign in again',text,re.I))
 
 
 def engine(account,user,owner):
@@ -118,8 +120,8 @@ def continuity(user,root=ROOT):
 
 def context_report(user,root=ROOT):
     lines=['Текстовый резерв: обычный бюджет 16 000 байт UTF-8. Большой текущий запрос допускается до 96 000 байт вместе с инструкциями.',
-           'История не удаляется. В запрос идут выбранные фрагменты; текущий текст сохраняется целиком.',
-           'Это ограничение резерва Gonka/RusGPT. Историю основного Codex оно не сокращает. Байты не равны токенам.']
+           'Оригиналы истории: последние 30 минут по времени сообщения Telegram, в пределах бюджета. Старое: короткая выжимка фрагментов, до 4 000 байт.',
+           'История и сессии не удаляются. Основной Codex запускается с отдельным пакетом вместо resume длинной сессии. Его системные инструкции и инструменты учитываются отдельно. Байты не равны токенам.']
     with ledger(root) as db:
         exists=db.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='context_packets'").fetchone()
         row=db.execute('SELECT metadata FROM context_packets WHERE user=? ORDER BY id DESC LIMIT 1',(str(user),)).fetchone() if exists else None
@@ -129,31 +131,44 @@ def context_report(user,root=ROOT):
     return '\n'.join(lines)
 
 
-def generate(user,account,prompt,job,root=ROOT,session=None,sessions=None,skill_query=None,provider_override=None):
+def generate(user,account,prompt,job,root=ROOT,session=None,sessions=None,skill_query=None,provider_override=None,model_override=None):
     root=Path(root)
     provider = provider_override or ('rusgpt' if account.get('text_engine') == 'rusgpt' else 'gonka')
     if session is None:
         import requests
         session=requests
     connection = text_providers.settings(root, provider,
-        model_override=text_providers.model_for(account, root) if provider == 'rusgpt' else None,
+        model_override=model_override or (text_providers.model_for(account, root) if provider == 'rusgpt' else None),
         user=user if provider == 'rusgpt' else None, session=session)
     key, label = connection['key'], connection['label']
     with ledger(root) as db:
         old=db.execute('SELECT answer FROM turns WHERE user=? AND job=?',(str(user),job)).fetchone()
     if old:return old[0]
     model=connection['model']
-    skill_text,selected_skills=text_skill_library.bundle(account,prompt if skill_query is None else skill_query)
-    history=session_messages(account.get('thread'),sessions=sessions)+recent(user,root)
-    messages, context_info=context_budget.build(SYSTEM+skill_text, prompt, history,
-        query=prompt if skill_query is None else skill_query)
+    import prompt_lessons
+    lesson=prompt.startswith(prompt_lessons.MARKER+'\n')
+    original_prompt=prompt
+    if lesson:
+        prompt=prompt_lessons.compact_prompt(prompt)
+        system='Ты Гоша. Отвечай по-русски, без U+2014. Только учебный текст, без инструментов. '+prompt_lessons.TEXT_CARD
+        skill_text=''
+        selected_skills=[{'id':'task-setting-vinogrodsky:text-card-v1','name':'task-setting-vinogrodsky','chars':len(prompt_lessons.TEXT_CARD),'references':[]}]
+    else:
+        skill_text,selected_skills=text_skill_library.bundle(account,prompt if skill_query is None else skill_query)
+        system=SYSTEM
+    import context_history
+    anchor = context_history.reference(root, job)
+    history=[] if lesson else context_history.history(root, user, job, anchor)
+    messages, context_info=context_budget.build(system+skill_text, prompt, history,
+        query=prompt if skill_query is None else skill_query, reference_time=anchor)
+    context_info['profile']='prompt_lesson' if lesson else 'text'
     if session is None:
         import requests
         session=requests
     started = time.monotonic()
     try:
         text_skill_library.audit(user,job,selected_skills,root)
-        body={'model':model,'messages':messages,'max_tokens':connection['max_tokens']}
+        body={'model':model,'messages':messages,'max_tokens':min(1000,connection['max_tokens']) if lesson else connection['max_tokens']}
         if model=='deepseek-v4-flash':body['enable_thinking']=False
         context_info=context_budget.request_metadata(body,context_info)
         # Numeric local audit only. No prompts, API keys, or HTTP headers.
@@ -177,6 +192,7 @@ def generate(user,account,prompt,job,root=ROOT,session=None,sessions=None,skill_
         if message.get('tool_calls'):raise ValueError('Tool calls are unsupported')
         text=message['content'].strip().replace(chr(0x2014),'-').replace(key,'[REDACTED]')
         if not text:raise ValueError('Empty content')
+        if lesson:text=prompt_lessons.finish_text(original_prompt,text)
     except (KeyError,IndexError,ValueError,TypeError,AttributeError):
         raise RuntimeError(label+' не вернул обычный текстовый ответ.') from None
     with ledger(root) as db:

@@ -109,19 +109,45 @@ def observable_actions(root, job, output, snapshot, sessions=None):
     if path is None: return None
     target = str((Path(root)/'telegram-jobs'/job/'output').resolve()).replace('\\','/')
     active = False
-    actions = {'tool_calls':0, 'wait_calls':0, 'short_wait_calls':0}
+    actions = {'tool_calls':0, 'wait_calls':0, 'short_wait_calls':0, 'stages':[], 'tools':[],'input_images':False}
+    pending = set()
+    previous_view = False
+    spawn_calls, child_ids, responses = {}, {}, set()
     for event in events(path, snapshot.get('offset',0)):
         payload = event.get('payload') or {}
         if event.get('type') == 'response_item' and payload.get('role') == 'user':
             text = '\n'.join(c.get('text','') for c in payload.get('content',[]) if c.get('type')=='input_text')
             requested = text.split(MARKER,1)[1].split('. Не сохраняй',1)[0].replace('\\','/') if MARKER in text else None
             active = requested == target
+            if active and any(part.get('type') in ('input_image','image_url','image') for part in payload.get('content',[]) if isinstance(part,dict)):
+                actions['input_images']=True
         if not active: continue
         if event.get('type') == 'response_item' and payload.get('type') in ('function_call','custom_tool_call'):
             actions['tool_calls'] += 1
             name = payload.get('name','').split('.')[-1]
             args = payload.get('arguments',payload.get('input',''))
             if not isinstance(args,str): args = ''
+            tags = []
+            for tag, needle in (('generate','tools.image_gen__imagegen'), ('view','tools.view_image'),
+                                ('web','tools.web__run'), ('edit','tools.apply_patch')):
+                if needle in args: tags.append(tag)
+            if 'SKILL.md' in args and ('Get-Content' in args or 'read_text' in args): tags.append('skills')
+            if name == 'wait': tags.append('wait')
+            pending.update(tags or ['answer'])
+            tool_stage = tags[0] if len(tags)==1 else ('mixed' if tags else None)
+            # These are tool-owned model tokens, never the parent response's usage.
+            # Shell/file/wait operations do not make an independent LLM request.
+            ordinary = name in ('exec','exec_command','apply_patch','view_image','wait','write_stdin','spawn_agent')
+            if name=='exec':
+                nested=re.findall(r'\btools\.([A-Za-z0-9_]+)\s*\(',args)
+                if any(tool not in ('exec_command','apply_patch','view_image','web__run','write_stdin','clock__curr_time') for tool in nested):
+                    ordinary=False
+            own_tokens = 0 if ordinary and 'generate' not in tags else None
+            safe_name = name if re.fullmatch(r'[A-Za-z0-9_-]{1,100}',name) else 'tool'
+            actions['tools'].append({'tool':safe_name,'stage':tool_stage,
+                'input_tokens':own_tokens,'output_tokens':own_tokens})
+            if name == 'spawn_agent':
+                spawn_calls[payload.get('call_id')] = 'image_child' if re.search(r'image|изображ|картин',args,re.I) else 'child'
             if name == 'wait':
                 actions['wait_calls'] += 1
                 try:
@@ -132,5 +158,52 @@ def observable_actions(root, job, output, snapshot, sessions=None):
                                  ('web','tools.web__run'),('file_edit','tools.apply_patch')):
                 if needle in args: actions[flag] = True
             if 'SKILL.md' in args and ('Get-Content' in args or 'read_text' in args): actions['skill_read'] = True
-        if event.get('type') == 'event_msg' and payload.get('type') == 'task_complete': return actions
+        if event.get('type') == 'response_item' and payload.get('type') in ('function_call_output','custom_tool_call_output'):
+            output_value = payload.get('output')
+            if isinstance(output_value,str):
+                try: output_value = json.loads(output_value)
+                except ValueError: pass
+            def contains_image(value):
+                if isinstance(value,dict):
+                    return value.get('type') in ('input_image','image_url','image') or any(contains_image(v) for v in value.values() if isinstance(v,(dict,list)))
+                if isinstance(value,list): return any(contains_image(v) for v in value)
+                return False
+            if contains_image(output_value): actions['input_images']=True
+            if payload.get('call_id') in spawn_calls:
+                try:
+                    result = payload.get('output')
+                    result = json.loads(result) if isinstance(result,str) else result
+                    child = result.get('agent_id')
+                    if isinstance(child,str) and re.fullmatch(r'[0-9a-f-]{36}',child):
+                        child_ids[child] = spawn_calls[payload['call_id']]
+                except (ValueError,TypeError,AttributeError): pass
+        if event.get('type') == 'token_usage_record':
+            response_id = payload.get('response_id')
+            if response_id and response_id in responses: continue
+            if response_id: responses.add(response_id)
+            use = payload.get('usage') or {}
+            stage = next(iter(pending)) if len(pending)==1 else ('mixed' if pending else ('after_view' if previous_view else 'answer'))
+            actions['stages'].append({'stage':stage, 'source':'main',
+                'input_tokens':use.get('input_tokens'), 'output_tokens':use.get('output_tokens')})
+            previous_view = 'view' in pending
+            pending.clear()
+        if event.get('type') == 'event_msg' and payload.get('type') == 'task_complete':
+            for child, label in child_ids.items():
+                child_path = locate(child,sessions)
+                rows = []
+                seen = set()
+                if child_path:
+                    for child_event in events(child_path):
+                        if child_event.get('type') != 'token_usage_record': continue
+                        record = child_event.get('payload') or {}
+                        ident = record.get('response_id')
+                        if ident and ident in seen: continue
+                        if ident: seen.add(ident)
+                        rows.append(record.get('usage') or {})
+                def total(field):
+                    values = [r.get(field) for r in rows]
+                    return sum(values) if values and all(type(v) is int and v>=0 for v in values) else None
+                actions['stages'].append({'stage':label,'source':'subagent',
+                    'input_tokens':total('input_tokens'),'output_tokens':total('output_tokens')})
+            return actions
     return None

@@ -13,6 +13,7 @@ from telegram_incoming_log import audit_incoming
 from proactive import Proactive
 import prompt_lessons
 import context_scopes
+import context_history
 import personal_corpus
 import knyazev_fallback
 import rusgpt_accounts
@@ -277,31 +278,34 @@ def reserve_result(chat, account, text_prompt, scope_input, job, reason):
                 if account.get('text_engine') == 'rusgpt' else 'Gonka / Knyazev AI')
     provider_id = 'rusgpt' if account.get('text_engine') == 'rusgpt' else 'gonka'
     parent_id = getattr(reliable_delivery.local, 'task_id', None)
-    due, known = primary_recovery.plan()
-    followup_id, due, known = queue.schedule_primary(parent_id, due, known)
-    record('primary_scheduled', user=str(chat), queue_id=followup_id, parent_id=parent_id,
-           due=due, reset_known=bool(known), status='Ожидает основной движок')
+    lesson=scope_input.startswith(prompt_lessons.MARKER+'\n')
+    followup_id=None;due=0;known=False
+    if not lesson and reason != 'manual text engine':
+        due, known = primary_recovery.plan()
+        followup_id, due, known = queue.schedule_primary(parent_id, due, known)
+        record('primary_scheduled', user=str(chat), queue_id=followup_id, parent_id=parent_id,
+               due=due, reset_known=bool(known), status='Ожидает основной движок')
     try:
-        try:
-            response = knyazev_fallback.generate(chat, account, text_prompt, job.name, skill_query=scope_input)
-        except knyazev_fallback.context_budget.ContextTooLarge:
-            raise
-        except Exception:
-            # Automatic fallback tries the second configured provider, preserving
-            # the personal-key and price checks in text_providers.settings.
-            if reason != 'Codex quota':
-                raise
-            provider_id = 'rusgpt' if provider_id == 'gonka' else 'gonka'
-            provider = ('RusGPT / ' + knyazev_fallback.text_providers.model_for(account, ROOT)
-                        if provider_id == 'rusgpt' else 'Gonka / Knyazev AI')
-            response = knyazev_fallback.generate(chat, account, text_prompt, job.name,
-                skill_query=scope_input, provider_override=provider_id)
+        order=[('rusgpt',None)] if provider_id=='rusgpt' else [('gonka',model) for model in
+            ('deepseek-v4-flash','glm-5.3-flash','minimax-2.7')]
+        if provider_id=='gonka' and reason in ('Codex quota','scheduled text lesson'):order.append(('rusgpt',None))
+        for selected, model in order:
+            try:
+                response=knyazev_fallback.generate(chat,account,text_prompt,job.name,skill_query=scope_input,
+                    provider_override=selected,model_override=model)
+                provider_id=selected
+                provider=('RusGPT / '+knyazev_fallback.text_providers.model_for(account,ROOT) if selected=='rusgpt' else 'Gonka / '+str(model))
+                break
+            except knyazev_fallback.context_budget.ContextTooLarge: raise
+            except Exception:
+                if (selected,model)==order[-1]:raise
     except Exception as exc:
+        if lesson: raise RetryTask('Учебный текст сохранён; доступные API временно не ответили') from None
         response = 'Текстовый резерв сейчас тоже недоступен. Исходное задание не потеряно, Codex выполнит его при восстановлении доступности.'
         if isinstance(exc, knyazev_fallback.context_budget.ContextTooLarge) or (isinstance(exc, ValueError) and '/rusgpt connect' in str(exc)):
             response = str(exc)
         log_poll('fallback unavailable error=' + type(exc).__name__)
-    response = primary_recovery.reserve_label(due, known, provider) + response
+    if followup_id is not None: response = primary_recovery.reserve_label(due, known, provider) + response
     (job / 'answer.txt').write_text(response, encoding='utf-8')
     reliable_delivery.atomic_json(job / 'ready.json', {'voice_reply': False, 'scope_input': scope_input,
         'engine': provider_id, 'primary_followup': followup_id})
@@ -316,7 +320,9 @@ def run(chat, prompt, attachment=None, voice_reply=False, approved_publication=N
     # Scheduled practice uses bounded explicit context. Preserve the user's
     # main conversation without replaying it or replacing its thread id.
     lesson = prompt.startswith(prompt_lessons.MARKER + '\n')
-    resume_thread = None if lesson else account.get('thread')
+    # A resumed CLI session would replay history outside the Telegram time window.
+    # Keep every session in the private index; launch an explicitly bounded packet.
+    resume_thread = None
     queue_id = getattr(reliable_delivery.local, 'task_id', None)
     job = JOBROOT / ('queue-' + str(queue_id) if queue_id is not None else uuid.uuid4().hex)
     inbound = job / 'input'
@@ -339,6 +345,9 @@ def run(chat, prompt, attachment=None, voice_reply=False, approved_publication=N
             ready = json.loads((job / 'ready.json').read_text(encoding='utf-8'))
             stage = 'delivery'
             deliver_result(chat, job, account, approved_publication, ready['voice_reply'], ready['scope_input'])
+            return outcome
+        if lesson and not force_primary and knyazev_fallback.engine(account,chat,state.get('owner')) in ('auto','gonka','rusgpt'):
+            report_response=reserve_result(chat,account,prompt,scope_input,job,'scheduled text lesson')[:3000]
             return outcome
         if batch_messages:
             from message_batch import prepare
@@ -451,7 +460,12 @@ def run(chat, prompt, attachment=None, voice_reply=False, approved_publication=N
             log_poll('media plan capture unavailable')
         prompt += browser_sources.context(scope_input)
         text_prompt = prompt
-        prompt += knyazev_fallback.continuity(chat)
+        if not lesson:
+            context_history.remember_thread(ROOT, chat, 'previous', account.get('thread'))
+            # Resume only this exact job on retry, preserving its tool checkpoints.
+            resume_thread = context_history.resume_for_job(ROOT, chat, job.name)
+            if not resume_thread:
+                prompt += context_history.packet(ROOT, chat, job.name, scope_input)
         save()
         if skill_requested:
             prompt += ('\nВладелец явно просит создать и установить новый навык. Прочитай skill-creator. '
@@ -505,6 +519,11 @@ def run(chat, prompt, attachment=None, voice_reply=False, approved_publication=N
                        'Не опрашивай генерацию через одну секунду: каждая такая проверка создаёт новое обращение модели '
                        'с повторной передачей контекста. По завершении проверь каждую итоговую картинку один раз, '
                        'повторно открывай только при найденной ошибке или изменении.')
+        prompt += ('\nТекстовые файлы в PowerShell читай с -LiteralPath и -Encoding UTF8, чтобы не перечитывать их из-за неверной кодировки. '
+                   'Вывод инструментов ограничивай нужными строками и кратким результатом; полные материалы сохраняй в файлы. '
+                   'Для веб-источников начинай с response_length=short, расширяй только нужный фрагмент. '
+                   'Не читай полные журналы или справочники без необходимости. Не загружай task-traces для обычной работы: это архив аудита. '
+                   'Полные пути и оригиналы доступны на диске; повторно используй уже проверенные результаты.')
         stage = 'codex launch'
         executable = codex_executable()
         image_input = media if media and media.suffix.lower() in ('.png','.jpg','.jpeg','.webp') else None
@@ -513,6 +532,9 @@ def run(chat, prompt, attachment=None, voice_reply=False, approved_publication=N
         record('execution_permissions', user=str(chat), job=job.name,
                sandbox=execution_permissions.sandbox_for(chat, state.get('owner')))
         selected_engine = 'codex' if force_primary else knyazev_fallback.engine(account, chat, state.get('owner'))
+        if selected_engine=='auto' and primary_recovery.known_exhausted(ROOT):
+            report_response=reserve_result(chat,account,text_prompt,scope_input,job,'Codex quota')[:3000]
+            return outcome
         if force_primary:
             prompt += ('\nЭто отложенное выполнение исходного задания основным движком после предварительного текстового ответа. '
                        'Выполни именно приведённое исходное задание, включая создание файлов, если они запрошены. '
@@ -529,6 +551,7 @@ def run(chat, prompt, attachment=None, voice_reply=False, approved_publication=N
             try:
                 event = json.loads(line)
                 if event.get('type') == 'thread.started' and not lesson:
+                    context_history.remember_thread(ROOT, chat, job.name, event['thread_id'])
                     account['thread'] = event['thread_id']; save()
             except (ValueError, KeyError): pass
         if result.returncode != 0 or not answer.exists():
@@ -613,6 +636,10 @@ last_heartbeat = 0
 
 def enqueue(update_id, args, source_time=None):
     task_id, status = queue.enqueue(update_id, args, source_time=source_time)
+    try:
+        context_history.remember_message(ROOT,args[0],task_id,update_id,args[1],source_time)
+    except Exception:
+        log_poll('context timestamp archive unavailable; durable queue preserved')
     # The durable write precedes acknowledgement and Telegram offset advancement.
     if status == 'pending':
         record('task_queued', user=str(args[0]), queue_id=task_id,

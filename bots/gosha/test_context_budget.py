@@ -28,8 +28,8 @@ class ContextBudgetTests(unittest.TestCase):
         with self.assertRaises(cb.ContextTooLarge): cb.build('Правила', 'я'*50000)
 
     def test_duplicate_current_and_history_not_replayed(self):
-        history = [{'role': 'user', 'content': 'Задача'}, {'role': 'assistant', 'content': 'Ответ'}]*3
-        messages, info = cb.build('Правила', 'Задача', history)
+        history = [{'role': 'user', 'content': 'Задача','sent_at':100}, {'role': 'assistant', 'content': 'Ответ','sent_at':101}]*3
+        messages, info = cb.build('Правила', 'Задача', history, reference_time=102)
         self.assertEqual(info['history_candidates'], 1)
         self.assertEqual([m['content'] for m in messages], ['Правила', 'Ответ', 'Задача'])
 
@@ -39,6 +39,29 @@ class ContextBudgetTests(unittest.TestCase):
         messages, _ = cb.build('Правила', 'Кодовое_слово альбатрос')
         messages, _ = cb.build('Правила', 'Кодовое_слово альбатрос', history)
         self.assertIn('Кодовое_слово альбатрос проект', str(messages))
+
+    def test_telegram_timestamp_window_boundary_future_and_missing_time(self):
+        history = [{'role':'user','content':'Граница ровно полчаса','sent_at':2000},
+                   {'role':'assistant','content':'Свежее сообщение целиком','sent_at':3799},
+                   {'role':'user','content':'Старое сообщение '+('длинный архив '*100),'sent_at':1999},
+                   {'role':'user','content':'Неизвестное время'},
+                   {'role':'user','content':'FUTURE_MUST_NOT_LEAK','sent_at':3801}]
+        messages, info = cb.build('', 'Новый вопрос', history, reference_time=3800)
+        self.assertEqual(info['recent_originals'],2)
+        self.assertEqual(info['summary_messages'],2)
+        self.assertNotIn('FUTURE_MUST_NOT_LEAK',str(messages))
+        self.assertIn({'role':'assistant','content':'Свежее сообщение целиком'},messages)
+        self.assertNotIn(history[2]['content'],str(messages))
+        self.assertLessEqual(info['text_bytes'],cb.SOFT_BYTES)
+
+    def test_dense_half_hour_moves_oversized_history_to_digest_without_clipping_current(self):
+        messages, info = cb.build('Rules','Current',[
+            {'role':'user','content':'Архив '+('я'*20000),'sent_at':2999},
+            {'role':'assistant','content':'Короткий ответ','sent_at':3000}],reference_time=3001)
+        self.assertEqual(info['recent_originals'],1)
+        self.assertEqual(info['summary_messages'],1)
+        self.assertEqual(messages[-1]['content'],'Current')
+        self.assertLessEqual(info['text_bytes'],cb.SOFT_BYTES)
 
 
 if __name__ == '__main__': unittest.main()

@@ -1,6 +1,6 @@
 # Gosha source map / Карта исходников
 
-87 Python files. Runtime data and private credentials are excluded.
+91 Python files. Runtime data and private credentials are excluded.
 
 | File | Purpose | Classes and functions |
 |---|---|---|
@@ -17,7 +17,9 @@
 | calendar_relay.py | Outbound-only OAuth relay. Google refresh tokens never go to the relay. | request, table, register, poll_once, start |
 | calendar_service.py | A separate persistent worker: calendar commands do not wait for model jobs. | CalendarService |
 | codex_usage_session.py | Read task-scoped counter differences, never attribute thread totals to a task. | locate, events, counter, prepare, extract, measured, observable_actions |
-| context_budget.py | Bound API text context without modifying the conversation archive. | ContextTooLarge, size, clip, text_content, terms, excerpt, build, request_metadata |
+| compact_io.py | Small, factual per-stage token reports shared by both bots. | amount, inventory_line, lines |
+| context_budget.py | Bound API text context without modifying the conversation archive. | sent_time, digest, ContextTooLarge, size, clip, text_content, terms, excerpt, build, request_metadata |
+| context_history.py | Owner-scoped Telegram history packets; raw jobs and Codex sessions remain intact. | reference, history, packet, remember_thread, resume_for_job, remember_message |
 | context_scopes.py | Named priorities inside one user's persistent conversation. Never erase a thread. | setup, command, prompt_context |
 | crm_backup.py | Private local CRM snapshots with pagination. No bot tokens in the backup. | backup |
 | crm_bot.py | Limited CRM command client. Credentials never enter model prompts. | matches, parse, NoRedirect, handle, request |
@@ -36,9 +38,9 @@
 | pdf_audio.py | Read PDF pages and send a visible JPEG plus audio for each page. | send_audio, send_picture, read_pdf |
 | personal_corpus.py | Read-only, account-bound source material shared by that account's scopes. | words, prompt_context |
 | piper_voice.py | Модуль локального бота. | synthesize |
-| primary_recovery.py | Read real Codex reset windows without a model turn; label provisional answers. | PrimaryDeferred, read_limits, reset_plan, plan, reserve_label |
+| primary_recovery.py | Read real Codex reset windows without a model turn; label provisional answers. | PrimaryDeferred, read_limits, reset_plan, plan, known_exhausted, reserve_label |
 | proactive.py | Persistent personal reminders and owner-only incoming-message notifications. | Proactive |
-| prompt_lessons.py | Account-bound prompt practice routed through the existing durable task queue. | next_run, configure, recent_tasks, build_prompt, dispatch |
+| prompt_lessons.py | Account-bound prompt practice routed through the existing durable task queue. | compact_prompt, finish_text, next_run, configure, recent_tasks, build_prompt, dispatch |
 | receipt_images.py | Personal receipt preferences and a manually reviewed image allowlist. | Receipts |
 | reliable_delivery.py | Per-job delivery checkpoints. Telegram has no exactly-once send key. | RetryTask, atomic_json, Delivery |
 | repair_telegram_polling.py | Restore the existing local polling bot from its native Windows account. | telegram, repair |
@@ -57,8 +59,10 @@
 | test_bot_lifecycle.py | Модуль локального бота. | LifecycleTests |
 | test_calendar.py | Модуль локального бота. | CalendarTests |
 | test_calendar_relay.py | Модуль локального бота. | RelayTests |
+| test_compact_io.py | Модуль локального бота. | CompactTests |
 | test_context_audio.py | Модуль локального бота. | ScopeTests, TransportTests, AudioTests |
 | test_context_budget.py | Модуль локального бота. | ContextBudgetTests |
+| test_context_history.py | Модуль локального бота. | HistoryTests |
 | test_crm.py | Модуль локального бота. | CrmTests |
 | test_execution_permissions.py | Модуль локального бота. | ExecutionPermissionsTests |
 | test_export_task_trace.py | Модуль локального бота. | event, TraceTests |

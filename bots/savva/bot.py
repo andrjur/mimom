@@ -26,6 +26,7 @@ import urllib.request
 if (Path(__file__).resolve().parent.parent/'context_budget.py').is_file():
     sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 import context_budget
+import compact_io
 
 SYSTEM = '''Ты Савва, серверный помощник Андрея Индыкова, брат локального бота Гоши.
 Живёшь на RUVDS и обращаешься к моделям через API. Отвечай по-русски, прямо и по делу.
@@ -149,6 +150,9 @@ class Store:
             CREATE TABLE IF NOT EXISTS sent(job INTEGER,chunk INTEGER,message_id INTEGER,PRIMARY KEY(job,chunk));
             CREATE TABLE IF NOT EXISTS context_packets(id INTEGER PRIMARY KEY,job INTEGER,chat TEXT,scope TEXT,created REAL,metadata TEXT);
             ''')
+            columns = {row[1] for row in c.execute('PRAGMA table_info(history)')}
+            for name, kind in (('job','INTEGER'),('sent_at','REAL')):
+                if name not in columns: c.execute('ALTER TABLE history ADD COLUMN '+name+' '+kind)
 
     @contextmanager
     def tx(self):
@@ -185,8 +189,10 @@ class Store:
 
     def stats(self, days=1):
         since = time.time()-days*86400
-        with self.tx() as c: rows = c.execute('SELECT * FROM calls WHERE created>=?', (since,)).fetchall()
-        lines = token_lines(rows)
+        with self.tx() as c:
+            rows = c.execute('SELECT * FROM calls WHERE created>=?', (since,)).fetchall()
+            packets=c.execute('SELECT metadata FROM context_packets WHERE created>=?',(since,)).fetchall()
+        lines = token_lines(rows,any(json.loads(packet[0]).get('image_count') for packet in packets))
         if not lines: return 'Счётчиков токенов пока нет.'
         return '\n'.join(lines)
 
@@ -194,6 +200,7 @@ class Store:
         with self.tx() as c:
             row = c.execute('SELECT metadata FROM context_packets WHERE chat=? ORDER BY id DESC LIMIT 1', (str(chat),)).fetchone()
         lines = ['Контекст: до 16 000 байт текста UTF-8 обычно; до 96 000 для большого текущего запроса.',
+                 'Оригиналы только за 30 минут по времени Telegram; более старое в короткой выжимке фрагментов до 4 000 байт. Архив сохранён.',
                  'Текущий запрос сохраняется целиком. Старые сообщения отбираются по свежести и словам запроса. Полная история остаётся в базе.',
                  'Байты не равны токенам. Фактические токены моделей: /stats. Изображения учитываются отдельно.']
         if row:
@@ -203,14 +210,17 @@ class Store:
                       'Взято архивных сообщений: '+str(data['history_selected'])+' из '+str(data['history_candidates'])+'.']
         return '\n'.join(lines)
 
-    def last_stats(self):
+    def last_stats(self, job_id=None):
         with self.tx() as c:
-            rows = c.execute('SELECT * FROM calls WHERE job=(SELECT job FROM calls ORDER BY id DESC LIMIT 1) ORDER BY id').fetchall()
-        lines = []
-        for row in rows:
-            lines.append(row['provider']+' / '+row['model']+': '+row['status'])
-            lines.extend(token_lines([row]))
-        return '\n'.join(lines) or 'Обращений к моделям пока нет.'
+            rows = c.execute('SELECT * FROM calls WHERE job=COALESCE(?,(SELECT job FROM calls ORDER BY id DESC LIMIT 1)) ORDER BY id', (job_id,)).fetchall()
+            packet=c.execute('SELECT metadata FROM context_packets WHERE job=COALESCE(?,(SELECT job FROM calls ORDER BY id DESC LIMIT 1)) ORDER BY id DESC LIMIT 1',(job_id,)).fetchone()
+        images=bool(packet and json.loads(packet[0]).get('image_count'))
+        lines = token_lines(rows,images)
+        failures = sum(row['status'] != 'completed' for row in rows)
+        if failures:
+            types = ', '.join(sorted({row['status'] for row in rows if row['status']!='completed'}))
+            lines.append('Неудачных попыток: '+str(failures)+' ('+types+')')
+        return '\n'.join(lines) or ('Расход токенов не получен' if rows else 'Обращений к моделям пока нет.')
 
 
 def authorized(message, env):
@@ -223,8 +233,8 @@ def integer(value):
     return value if type(value) is int and value >= 0 else None
 
 
-def token_lines(rows):
-    def fmt(value): return f'{value:,}'.replace(',', ' ')
+def token_lines(rows, images=False):
+    fmt=compact_io.amount
     known_in = [row['input_tokens'] for row in rows if row['input_tokens'] is not None]
     known_out = [row['output_tokens'] for row in rows if row['output_tokens'] is not None]
     lines = []
@@ -232,11 +242,12 @@ def token_lines(rows):
         total = sum(known_in)
         complete = bool(rows) and all(row['input_tokens'] is not None and row['cached_tokens'] is not None
             and 0 <= row['cached_tokens'] <= row['input_tokens'] for row in rows)
-        if complete:
+        if complete and sum(row['cached_tokens'] for row in rows):
             cached = sum(row['cached_tokens'] for row in rows)
             lines.append('Вход: '+fmt(total-cached)+' + кэш '+fmt(cached)+' = '+fmt(total))
         else: lines.append('Вход: '+fmt(total))
-    if known_out: lines.append('Выход: '+fmt(sum(known_out)))
+        lines[-1]+= ' (txt + pic)' if images else ' txt'
+    if known_out: lines.append('Выход: '+fmt(sum(known_out))+' txt')
     return lines
 
 
@@ -255,10 +266,11 @@ def record_usage(store, job, provider, model, started, status, usage=None):
 def generate(store, env, job, content, http=None):
     http = http or Http()
     with store.tx() as c:
-        history = c.execute('SELECT role,content FROM history WHERE chat=? AND scope=? ORDER BY id DESC LIMIT 100', (job['chat'], job['scope'])).fetchall()
+        history = c.execute('SELECT role,content,sent_at FROM history WHERE chat=? AND scope=? ORDER BY id DESC LIMIT 600', (job['chat'], job['scope'])).fetchall()
         notes = c.execute('SELECT content FROM notes WHERE chat=? ORDER BY id DESC LIMIT 100', (job['chat'],)).fetchall()
+    sent = json.loads(job['raw']).get('date') or job['created']
     messages, context_info = context_budget.build(SYSTEM, content,
-        [dict(r) for r in reversed(history)], [r[0] for r in reversed(notes)])
+        [dict(r) for r in reversed(history)], [r[0] for r in reversed(notes)], reference_time=sent)
     with store.tx() as c:
         c.execute('INSERT INTO context_packets(job,chat,scope,created,metadata) VALUES (?,?,?,?,?)',
             (job['id'], job['chat'], job['scope'], time.time(), json.dumps(context_info)))
@@ -375,9 +387,10 @@ def dispatch(store, env, job, telegram):
     except context_budget.ContextTooLarge as error:
         return str(error)
     with store.tx() as c:
-        c.executemany('INSERT INTO history(chat,scope,role,content,created) VALUES (?,?,?,?,?)',
-            [(job['chat'], job['scope'], 'user', plain, time.time()), (job['chat'], job['scope'], 'assistant', answer, time.time())])
-    return answer
+        c.executemany('INSERT INTO history(chat,scope,role,content,created,job,sent_at) VALUES (?,?,?,?,?,?,?)',
+            [(job['chat'], job['scope'], 'user', plain, time.time(), job['id'], message.get('date')),
+             (job['chat'], job['scope'], 'assistant', answer, time.time(), job['id'], None)])
+    return answer+('\n\n'+store.last_stats(job['id']) if job['chat']==str(env['ADMIN_ID']) else '')
 
 
 def deliver(store, job, telegram):
@@ -400,6 +413,9 @@ def deliver(store, job, telegram):
             return
         with store.tx() as c:
             c.execute('INSERT OR REPLACE INTO sent VALUES (?,?,?)', (job['id'], n, message_id))
+            sent_at = result.get('date')
+            if type(sent_at) in (int,float):
+                c.execute("UPDATE history SET sent_at=? WHERE job=? AND role='assistant'", (sent_at, job['id']))
             c.execute("UPDATE jobs SET next_chunk=?,delivery='ready' WHERE id=?", (n+1, job['id']))
     with store.tx() as c: c.execute("UPDATE jobs SET status=CASE WHEN generation_failed=1 THEN 'failed' ELSE 'completed' END,delivery='sent' WHERE id=?", (job['id'],))
 

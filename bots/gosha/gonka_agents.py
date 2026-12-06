@@ -99,6 +99,7 @@ def enrich(user, account, request, transcript, job_dir, session=None):
         audit = dict(user=str(user), role=role, model=config['model'], fingerprint=fingerprint,
                      input_chars=len(json.dumps(data, ensure_ascii=False)))
         started = time.monotonic()
+        requested=False;recorded=False;usage=None
         try:
             if path.is_file():
                 cached = json.loads(path.read_text(encoding='utf-8'))
@@ -117,6 +118,7 @@ def enrich(user, account, request, transcript, job_dir, session=None):
                         max_tokens=config['max_tokens'])
             if config['model'] == 'deepseek-v4-flash':
                 body['enable_thinking'] = False
+            requested=True
             response = session.post(BASE + '/chat/completions',
                                     headers={'Authorization': 'Bearer ' + key}, json=body,
                                     timeout=(10, config['timeout']), allow_redirects=False)
@@ -124,6 +126,7 @@ def enrich(user, account, request, transcript, job_dir, session=None):
             if response.status_code != 200:
                 raise ValueError('Provider response rejected')
             payload = response.json()
+            usage=payload.get('usage',{})
             message = payload['choices'][0]['message']
             if message.get('tool_calls'):
                 raise ValueError('Tools unsupported')
@@ -132,13 +135,17 @@ def enrich(user, account, request, transcript, job_dir, session=None):
                 raise ValueError('Empty result')
             usage = payload.get('usage', {})
             usage_stats.safe_call(ROOT, Path(job_dir).name, user, 'gonka-helper', config['model'],
-                                  usage, time.monotonic()-started)
+                                  usage, time.monotonic()-started, source='helper-'+role)
+            recorded=True
             audit['usage'] = {name: value for name in ('prompt_tokens', 'completion_tokens', 'total_tokens')
                               if isinstance((value := usage.get(name)), int) and value >= 0}
             _save(path, {'fingerprint': fingerprint, 'text': text})
             results[role] = text
             _audit(dict(audit, status='completed', elapsed_ms=int((time.monotonic() - started) * 1000)))
         except Exception as exc:
+            if requested and not recorded:
+                usage_stats.safe_call(ROOT,Path(job_dir).name,user,'gonka-helper',config['model'],usage,
+                    time.monotonic()-started,status=type(exc).__name__,source='helper-'+role)
             _audit(dict(audit, status='failed', error=type(exc).__name__, elapsed_ms=int((time.monotonic() - started) * 1000)))
             break
     if not results:

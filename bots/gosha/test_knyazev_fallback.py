@@ -9,7 +9,8 @@ import knyazev_fallback as fallback
 
 class FallbackTests(unittest.TestCase):
     def test_quota_is_not_forbidden_or_out_of_memory(self):
-        for message in ('usage_limit_reached',"You've hit your usage limit",'HTTP 429','rate_limit_exceeded'):
+        for message in ('usage_limit_reached',"You've hit your usage limit",'HTTP 429','rate_limit_exceeded',
+                        'Your subscription has expired','Your access token has expired. Please sign in again.'):
             self.assertTrue(fallback.quota_error(message),message)
         for message in ('403 Forbidden','memory allocation of 33554432 bytes failed','TimeoutError'):
             self.assertFalse(fallback.quota_error(message),message)
@@ -94,5 +95,24 @@ class FallbackTests(unittest.TestCase):
                 json=lambda:{'choices':[{'message':{'content':'','tool_calls':[{'name':'execute'}]}}]})
             with self.assertRaises(RuntimeError):fallback.generate(1,{},'x','j',root,session,root)
 
+
+
+    def test_compact_lesson_skips_skill_library_and_conversation_archive(self):
+        import prompt_lessons
+        with tempfile.TemporaryDirectory() as directory:
+            root=Path(directory);(root/'knyazev-api-key.txt').write_text('fake-test-key')
+            api=Mock();api.post.return_value=SimpleNamespace(status_code=200,json=lambda:{
+                'choices':[{'message':{'content':'Готовый учебный ответ'}}],
+                'usage':{'prompt_tokens':416,'completion_tokens':349}})
+            prompt=prompt_lessons.MARKER+'\nГлавный акцент сегодня: факт. /proactive off 6\nНедавние запросы только получателя: '+json.dumps([{'request':'Моя задача'}])
+            with patch.object(fallback.text_skill_library,'bundle',side_effect=AssertionError('No full skill library')):
+                result=fallback.generate(1,{},prompt,'lesson-1',root,api)
+            self.assertTrue(result.startswith('Готовый учебный ответ'))
+            self.assertTrue(result.endswith('Отключить: /proactive off 6'))
+            packet=api.post.call_args.kwargs['json']
+            self.assertLess(sum(len(m['content'].encode()) for m in packet['messages']),5000)
+            self.assertEqual(len(packet['messages']),2)
+            self.assertIn('Моя задача',packet['messages'][-1]['content'])
+            self.assertIn('Проверочный шаг',packet['messages'][0]['content'])
 
 if __name__=='__main__':unittest.main()

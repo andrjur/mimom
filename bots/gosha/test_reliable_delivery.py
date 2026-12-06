@@ -93,6 +93,25 @@ class RecoveryTests(unittest.TestCase):
         self.assertEqual(len(calls), 1)
         self.assertEqual(calls[0][1], job)
 
+    def test_scheduled_text_lesson_avoids_source_fetch_and_codex(self):
+        from unittest.mock import Mock
+        import reliable_delivery
+        source=Path(__file__).with_name('telegram_bridge.py').read_text(encoding='utf-8')
+        fn=next(node for node in ast.parse(source).body if isinstance(node,ast.FunctionDef) and node.name=='run')
+        reliable_delivery.local.task_id=8
+        self.addCleanup(lambda:setattr(reliable_delivery.local,'task_id',None))
+        reserve=Mock(return_value='Готовый учебный текст')
+        sources=Mock()
+        env=dict(profile=lambda chat:{},prompt_lessons=SimpleNamespace(MARKER='/prompt-lesson'),
+            ROOT=self.root,JOBROOT=self.root,state={'owner':None},reliable_delivery=reliable_delivery,
+            usage_stats=SimpleNamespace(safe_begin=lambda *a:None,safe_finish=lambda *a:None),
+            record=Mock(),topic=lambda text:'lesson',log_poll=Mock(),redact=str,
+            knyazev_fallback=SimpleNamespace(engine=lambda *a:'auto'),reserve_result=reserve,
+            youtube_sources=sources,vk_sources=sources,subprocess=Mock())
+        exec(compile(ast.Module(body=[fn],type_ignores=[]),'<lesson-route>','exec'),env)
+        self.assertEqual(env['run'](1,'/prompt-lesson\nData'),'Выполнено')
+        reserve.assert_called_once();sources.prepare.assert_not_called();env['subprocess'].run.assert_not_called()
+
 
 if __name__ == '__main__':
     unittest.main()

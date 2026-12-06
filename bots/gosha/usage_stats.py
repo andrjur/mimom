@@ -10,6 +10,7 @@ import threading
 import time
 import uuid
 import codex_usage_session
+import compact_io
 
 ROOT = Path(__file__).resolve().parent
 MSK = dt.timezone(dt.timedelta(hours=3))
@@ -95,6 +96,7 @@ def safe_call(*args, **kwargs):
 
 def capture_codex(root, job, user, invoke, thread=None):
     start = time.monotonic()
+    attempt_id = uuid.uuid4().hex
     try: snapshot = codex_usage_session.prepare(thread)
     except Exception: snapshot = None
     def save(output, status):
@@ -110,6 +112,12 @@ def capture_codex(root, job, user, invoke, thread=None):
             if actions:
                 path = Path(root)/'telegram-jobs'/job/'observed-actions.json'
                 path.parent.mkdir(parents=True, exist_ok=True)
+                try: previous = json.loads(path.read_text(encoding='utf-8')) if path.is_file() else {}
+                except (OSError,ValueError): previous = {}
+                for stage in actions.get('stages',[]): stage['attempt_id'] = attempt_id
+                actions['stages'] = previous.get('stages',[]) + actions.get('stages',[])
+                actions['tools'] = previous.get('tools',[]) + actions.get('tools',[])
+                actions['input_images'] = bool(previous.get('input_images') or actions.get('input_images'))
                 path.write_text(json.dumps(actions), encoding='utf-8')
         except Exception:
             pass
@@ -164,40 +172,35 @@ def number(value):
     return 'нет данных' if value is None else f'{int(value):,}'.replace(',', ' ')
 
 
-def token_lines(rows):
+def token_lines(rows, images=False):
     use = totals(rows)
     lines = []
     if use['input_tokens'] is not None:
         # A partial cache subtotal cannot define a complete uncached subtotal.
         complete = bool(rows) and all(r['input_tokens'] is not None and r['cached_tokens'] is not None
             and 0 <= r['cached_tokens'] <= r['input_tokens'] for r in rows)
-        value = (number(use['input_tokens']-use['cached_tokens'])+' + кэш '+number(use['cached_tokens'])+
-                 ' = '+number(use['input_tokens'])) if complete else number(use['input_tokens'])
-        lines.append('Вход: '+value)
+        value = (compact_io.amount(use['input_tokens']-use['cached_tokens'])+' + кэш '+compact_io.amount(use['cached_tokens'])+
+                 ' = '+compact_io.amount(use['input_tokens'])) if complete and use['cached_tokens'] else compact_io.amount(use['input_tokens'])
+        lines.append('Вход: '+value+(' (txt + pic)' if images else ' txt'))
     if use['output_tokens'] is not None:
-        lines.append('Выход: '+number(use['output_tokens']))
+        lines.append('Выход: '+compact_io.amount(use['output_tokens'])+' txt')
     return lines
 
 
-def action_summary(root, job):
+def action_summary(root, job, calls=()):
     """Describe verified public tool activity, never internal model reasoning."""
     if not re.fullmatch(r'[A-Za-z0-9_-]{1,100}', job): return ''
     folder = Path(root)/'telegram-jobs'/job
     path = folder/'observed-actions.json'
-    if not path.is_file(): return ''
-    try: actions = json.loads(path.read_text(encoding='utf-8'))
+    try: actions = json.loads(path.read_text(encoding='utf-8')) if path.is_file() else {}
     except (OSError, ValueError): return ''
-    labels = {'skill_read':'запрошено чтение инструкций', 'image_generation':'запрошена генерация изображений',
-              'image_view':'запрошена проверка изображений', 'web':'запрошены веб-источники',
-              'file_edit':'вызвано редактирование файлов'}
-    parts = [label for key,label in labels.items() if actions.get(key) is True]
-    output = folder/'output'
-    images = sum(p.is_file() and p.suffix.lower() in ('.png','.jpg','.jpeg','.webp') for p in output.iterdir()) if output.is_dir() else 0
-    if images: parts.append('итоговых изображений: '+str(images))
-    if type(actions.get('wait_calls')) is int and actions['wait_calls'] > 0:
-        parts.append('проверок ожидания: '+str(actions['wait_calls']))
-    value = 'Действия: '+'; '.join(parts) if parts else ''
-    return value if len(value) < 600 else ''
+    rows = actions.get('stages', []) + [dict(row,
+        stage=('helper_analyst' if row['source']=='helper-analyst' else 'helper_reviewer' if row['source']=='helper-reviewer' else 'child') if row['provider']=='gonka-helper' else 'api',
+        source='subagent' if row['provider']=='gonka-helper' else 'main')
+        for row in calls if row['provider'] != 'codex']
+    measured = compact_io.lines([row for row in rows if row.get('source')=='subagent'])
+    inventory = compact_io.inventory_line(actions.get('tools',[]))
+    return '\n'.join(([inventory] if inventory else [])+measured)
 
 
 def duration(value):
@@ -230,14 +233,16 @@ def task_report(root, job):
     if direct: use = {key: 0 for key in FIELDS}
     lines = []
     if direct: return 'Без обращения к модели: 0 токенов'
-    lines.extend(token_lines(calls))
-    summary = action_summary(root, job)
+    actions_path=Path(root)/'telegram-jobs'/job/'observed-actions.json'
+    try: actions=json.loads(actions_path.read_text(encoding='utf-8')) if actions_path.is_file() else {}
+    except (OSError,ValueError): actions={}
+    images=bool(actions.get('input_images'))
+    lines.extend(token_lines(calls,images))
+    summary = action_summary(root, job, calls)
     if summary: lines.append(summary)
     if len(runs) > 1: lines.append('Попыток выполнения: ' + str(len(runs)))
     # Missing optional fields are silent; a single short note prevents partial
     # accounting being mistaken for a complete measurement.
-    if not calls or any(c['input_tokens'] is None or c['output_tokens'] is None for c in calls):
-        lines.append('Расход токенов ' + ('частично известен.' if any(use[k] is not None for k in ('input_tokens', 'output_tokens')) else 'не получен.'))
     return '\n'.join(line.rstrip('.') for line in lines)
 
 
@@ -289,10 +294,10 @@ def command(root, user, chat, chat_type, text, owner):
         return 'Личные отчёты о задачах: ' + ('включены.' if tail[0] == 'on' else 'выключены. Команда /stats продолжает работать.')
     if tail == ['last']:
         with db(root) as con: row = con.execute('SELECT job FROM runs ORDER BY started DESC LIMIT 1').fetchone()
-        return task_report(root, row[0]) if row else 'Статистика ещё не накоплена.'
+        return (task_report(root,row[0]) or 'В журнале этой задачи нет usage') if row else 'Статистика ещё не накоплена.'
     if len(tail) == 2 and tail[0] in ('task', 'задача'):
         job = 'queue-'+tail[1] if tail[1].isdigit() else tail[1]
-        return task_report(root, identifier(job))
+        return task_report(root, identifier(job)) or 'В журнале этой задачи нет usage'
     if not tail: return report(root)
     if tail == ['all']: return report(root, None)
     if len(tail) == 1 and tail[0].isdigit() and 1 <= int(tail[0]) <= 366:
@@ -302,6 +307,8 @@ def command(root, user, chat, chat_type, text, owner):
 
 def notify_owner(root, owner, handle, job, invoke):
     if owner is None: return
+    report=task_report(root,job)
+    if not report:return
     key = handle[0]
     with db(root) as con:
         pref = con.execute("SELECT value FROM preferences WHERE name='notifications'").fetchone()
@@ -309,7 +316,7 @@ def notify_owner(root, owner, handle, job, invoke):
         if con.execute('SELECT 1 FROM notifications WHERE id=?', (key,)).fetchone(): return
         con.execute('INSERT INTO notifications VALUES (?, ?, NULL)', (key, 'sending'))
     try:
-        result = invoke(owner, task_report(root, job))
+        result = invoke(owner, report)
         message_id = result.get('message_id') if isinstance(result, dict) else None
         state = 'sent' if message_id else 'unknown'
     except Exception:

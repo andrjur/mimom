@@ -30,6 +30,11 @@ class UsageTests(unittest.TestCase):
         with stats.db(self.root) as con:row=con.execute('SELECT * FROM calls').fetchone()
         self.assertEqual(row['cached_tokens'],70);self.assertEqual(row['reasoning_tokens'],5)
 
+    def test_known_api_after_unbilled_failed_primary_has_only_exact_usage(self):
+        stats.record_call(self.root,'queue-295',1,'codex','unknown',None,status='failed')
+        stats.record_call(self.root,'queue-295',1,'gonka','deepseek',dict(prompt_tokens=10288,completion_tokens=330,cached_tokens=0))
+        self.assertEqual(stats.task_report(self.root,'queue-295'),'Вход: 10.3k txt\nВыход: 330 txt')
+
     def test_capture_records_failed_and_successful_calls(self):
         output=json.dumps({'type':'turn.completed','usage':{'input_tokens':100,'output_tokens':7}})
         handle=stats.begin(self.root,'queue-1',1)
@@ -39,7 +44,7 @@ class UsageTests(unittest.TestCase):
             stats.capture_codex(self.root,'queue-1',1,Mock(side_effect=TimeoutError))
         stats.finish(self.root,handle,'completed')
         report=stats.task_report(self.root,'queue-1')
-        self.assertNotIn('100',report);self.assertIn('Расход токенов не получен',report)
+        self.assertNotIn('100',report);self.assertEqual(report,'')
         with stats.db(self.root) as con:self.assertEqual(con.execute('SELECT count(*) FROM calls').fetchone()[0],2)
 
     def test_unauthorized_never_reads_or_creates_stats_even_with_owner_argument_in_text(self):
@@ -53,7 +58,7 @@ class UsageTests(unittest.TestCase):
         handle=stats.begin(self.root,'queue-284',1)
         stats.record_call(self.root,'queue-284',1,'rusgpt','qwen/model',{'prompt_tokens':40,'completion_tokens':10})
         stats.finish(self.root,handle,'completed')
-        self.assertEqual('Вход: 40\nВыход: 10',stats.command(self.root,1,1,'private','/stats last',1))
+        self.assertEqual('Вход: 40 txt\nВыход: 10 txt',stats.command(self.root,1,1,'private','/stats last',1))
         self.assertIn('Вход: 40',stats.command(self.root,1,1,'private','/stats task 284',1))
         self.assertIn('за 7 дней',stats.command(self.root,1,1,'private','/stats@GoshaBot 7',1))
         self.assertIn('за всё время',stats.command(self.root,1,1,'private','/статистика all',1))
@@ -65,6 +70,7 @@ class UsageTests(unittest.TestCase):
         for failed in (False,True):
             handle=stats.begin(self.root,'queue-'+str(failed),777)
             stats.finish(self.root,handle,'completed')
+            stats.record_call(self.root,'queue-'+str(failed),777,'api','test',dict(input_tokens=4,output_tokens=2))
             send=Mock(side_effect=TimeoutError) if failed else Mock(return_value={'message_id':12})
             stats.notify_owner(self.root,1,handle,'queue-'+str(failed),send)
             stats.notify_owner(self.root,1,handle,'queue-'+str(failed),send)
@@ -82,7 +88,7 @@ class UsageTests(unittest.TestCase):
                 {'kind':'task_end','job':'queue-1','user':'1','time':'2026-12-06T10:02:00'}]
         (self.root/'telegram-events.jsonl').write_text('\n'.join(map(json.dumps,events)),encoding='utf-8')
         self.assertEqual(stats.import_durations(self.root),1);self.assertEqual(stats.import_durations(self.root),0)
-        self.assertEqual('Расход токенов не получен',stats.task_report(self.root,'queue-1'))
+        self.assertEqual('',stats.task_report(self.root,'queue-1'))
         with stats.db(self.root) as con:self.assertNotIn('PRIVATE_KEY',str(list(con.execute('SELECT * FROM runs'))))
 
     def test_session_backfill_uses_cumulative_delta_and_terminal_boundary(self):
@@ -166,7 +172,7 @@ class UsageTests(unittest.TestCase):
         stats.record_call(self.root,'queue-294',1,'codex','model',dict(input_tokens=1545864,
             cached_tokens=1521024,output_tokens=2054,reasoning_tokens=228))
         self.assertEqual(stats.task_report(self.root,'queue-294'),
-            'Вход: 24 840 + кэш 1 521 024 = 1 545 864\nВыход: 2 054')
+            'Вход: 24.8k + кэш 1.521M = 1.546M txt\nВыход: 2.1k txt')
         stats.record_call(self.root,'queue-294',1,'api','other',dict(input_tokens=100,output_tokens=2))
         self.assertNotIn('+ кэш',stats.task_report(self.root,'queue-294'))
 

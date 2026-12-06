@@ -89,6 +89,18 @@ def plan(root=ROOT, now=None, reader=read_limits):
         return now + 900, False
 
 
+def known_exhausted(root=ROOT, now=None, reader=read_limits):
+    """Use a fresh confirmed limit only; never guess exhaustion on RPC failure."""
+    now=time.time() if now is None else now
+    path=Path(root)/'codex-rate-limits.json'
+    try:
+        saved=json.loads(path.read_text(encoding='utf-8')) if path.exists() else {}
+        if not saved or now-saved.get('observed_at',0)>60:
+            saved={'observed_at':now,'windows':reader()};atomic_json(path,saved)
+        return reset_plan(saved['windows'],now)[1]
+    except Exception: return False
+
+
 def reserve_label(due, known, provider='Gonka / Knyazev AI'):
     when = dt.datetime.fromtimestamp(due, dt.timezone(dt.timedelta(hours=3))).strftime('%d.%m %H:%M МСК')
     timing = ('после сброса лимита, не раньше ' + when) if known else (

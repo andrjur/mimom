@@ -49,13 +49,15 @@ class SavvaTests(unittest.TestCase):
         report = self.store.stats()
         self.assertIn('Вход: 100', report)
         self.assertNotIn('PRIVATE', report)
-        self.assertIn('Вход: 50 + кэш 50 = 100', self.store.last_stats())
+        # Failed requests have unknown usage: do not invent a complete cache split.
+        self.assertIn('Вход: 100', self.store.last_stats())
+        self.assertNotIn('+ кэш', self.store.last_stats())
         self.assertIn('RemoteError', self.store.last_stats())
 
     def test_usage_equation_matches_owner_format(self):
         rows=[dict(input_tokens=1545864,cached_tokens=1521024,output_tokens=2054)]
-        self.assertEqual(bot.token_lines(rows),['Вход: 24 840 + кэш 1 521 024 = 1 545 864','Выход: 2 054'])
-        self.assertEqual(bot.token_lines([dict(input_tokens=40,cached_tokens=None,output_tokens=10)]),['Вход: 40','Выход: 10'])
+        self.assertEqual(bot.token_lines(rows),['Вход: 24.8k + кэш 1.521M = 1.546M txt','Выход: 2.1k txt'])
+        self.assertEqual(bot.token_lines([dict(input_tokens=40,cached_tokens=None,output_tokens=10)]),['Вход: 40 txt','Выход: 10 txt'])
 
     def test_economical_order_manual_override_and_image_routing(self):
         self.assertEqual(bot.model_order(), ['deepseek','glm','minimax','qwen','omni'])
@@ -76,6 +78,34 @@ class SavvaTests(unittest.TestCase):
         bot.generate(self.store, self.env, self.job(), 'Привет', api)
         payload = json.dumps(api.json.call_args.args[1])
         self.assertNotIn('OTHER_PRIVATE', payload); self.assertNotIn('OTHER_NOTE', payload)
+
+    def test_sent_time_not_processing_time_controls_recent_originals(self):
+        job=self.job()
+        raw=json.loads(job['raw']);raw['date']=10000
+        with self.store.tx() as c:
+            c.execute('UPDATE jobs SET raw=? WHERE id=?',(json.dumps(raw),job['id']))
+            c.executemany('INSERT INTO history(chat,scope,role,content,created,sent_at) VALUES (?,?,?,?,?,?)',[
+                ('1','основная','user','Свежий точный оригинал',999999,9999),
+                ('1','основная','user','Старый '+('я'*5000),999999,1),
+                ('1','основная','user','FUTURE_MESSAGE',999999,10001)])
+            job=c.execute('SELECT * FROM jobs WHERE id=?',(job['id'],)).fetchone()
+        api=Mock();api.json.return_value={'choices':[{'message':{'content':'Да'}}]}
+        bot.generate(self.store,self.env,job,'Новый вопрос',api)
+        messages=api.json.call_args.args[1]['messages']
+        self.assertIn({'role':'user','content':'Свежий точный оригинал'},messages)
+        self.assertNotIn('Старый '+('я'*5000),str(messages))
+        self.assertNotIn('FUTURE_MESSAGE',str(messages))
+
+    def test_last_usage_uses_compact_thresholds_without_reasoning_noise(self):
+        job=self.job()
+        import time
+        bot.record_usage(self.store,job['id'],'gonka','test',time.monotonic(),'completed',
+            {'prompt_tokens':40000,'completion_tokens':20,
+             'completion_tokens_details':{'reasoning_tokens':5}})
+        text=self.store.last_stats(job['id'])
+        self.assertIn('Вход: 40k txt',text)
+        self.assertNotIn('ответ модели I/O',text)
+        self.assertNotIn('рассужден',text)
 
     def test_huge_archive_bounded_and_preserved_with_same_packet_on_fallback(self):
         with self.store.tx() as c:
