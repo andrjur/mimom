@@ -5,6 +5,7 @@ import hashlib
 import json
 from pathlib import Path
 import re
+import sys
 
 MSK = dt.timezone(dt.timedelta(hours=3))
 SECRET = re.compile(rb'(?:\b(?:bot)?\d{7,12}:[A-Za-z0-9_-]{30,}|\bkn_live_[A-Za-z0-9_-]{16,}|\brusgpt-[A-Za-z0-9_-]{20,}|\bGOCSPX-[A-Za-z0-9_-]{16,}|\bsk-(?:proj-)?[A-Za-z0-9_-]{24,})')
@@ -120,6 +121,10 @@ def export(source, job, folder):
 
 
 def make_readme(folder, manifest):
+    script = Path(__file__).resolve()
+    trace_file = (folder / manifest['model_responses'][0]['record_path']).resolve()
+    # Each command must work independently from any PowerShell working directory.
+    def quoted(value): return "'" + str(value).replace("'", "''") + "'"
     lines = ['# Логи '+manifest['job']+' с адресацией по байтам', '',
         'Это приватная локальная подборка наблюдаемых сообщений, вызовов инструментов, результатов и счётчиков. '
         'Исходящие HTTP-тела запросов к модели в этом запуске не сохранялись. '
@@ -164,17 +169,17 @@ def make_readme(folder, manifest):
         'thread_token_usage к диалогу. Не складывать эти три уровня между собой. '
         'Счётчик reasoning_output_tokens является числом, а не текстом внутренних рассуждений.', '',
         '## Просмотр байтов в PowerShell', '',
-        'Подставить один из файлов events в команды:', '', '```powershell',
-        "$traceFile = '"+str(folder/'events'/Path(manifest['model_responses'][0]['record_path']).name)+"'",
-        'Get-Content -LiteralPath $traceFile -Raw -Encoding UTF8',
-        'Get-FileHash -LiteralPath $traceFile -Algorithm SHA256',
-        'Format-Hex -LiteralPath $traceFile', '```', '',
+        'Копировать только команды внутри блока. Каждая строка работает отдельно, '
+        'из любой папки PowerShell, без предварительного задания переменной:', '', '```powershell',
+        'Get-Content -LiteralPath '+quoted(trace_file)+' -Raw -Encoding UTF8',
+        'Get-FileHash -LiteralPath '+quoted(trace_file)+' -Algorithm SHA256',
+        'Format-Hex -LiteralPath '+quoted(trace_file), '```', '',
         'Повторная проверка всех экспортированных записей и их исходных диапазонов:', '', '```powershell',
-        'python work/export_task_trace.py --verify "'+str(folder)+'"', '```', '',
+        '& '+quoted(sys.executable)+' '+quoted(script)+' --verify '+quoted(folder.resolve()), '```', '',
         '## Связанные журналы бота', '',
-        'work/telegram-events.jsonl: запуск и завершение заданий, подготовительные этапы.',
-        'work/telegram-polling.log: состояние Telegram, очередь и доставка.',
-        'work/telegram-jobs/queue-293/: исходные вложения и файлы результата.',
+        str(script.parent/'telegram-events.jsonl')+': запуск и завершение заданий, подготовительные этапы.',
+        str(script.parent/'telegram-polling.log')+': состояние Telegram, очередь и доставка.',
+        str(script.parent/'telegram-jobs'/manifest['job'])+': исходные вложения и файлы результата.',
         'Эти файлы не являются полным журналом модельных запросов.', '']
     put(folder, 'README.md', '\n'.join(lines).encode('utf-8'))
 
