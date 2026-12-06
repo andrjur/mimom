@@ -121,7 +121,7 @@ def continuity(user,root=ROOT):
 def context_report(user,root=ROOT):
     lines=['Текстовый резерв: обычный бюджет 16 000 байт UTF-8. Большой текущий запрос допускается до 96 000 байт вместе с инструкциями.',
            'Оригиналы истории: последние 30 минут по времени сообщения Telegram, в пределах бюджета. Старое: короткая выжимка фрагментов, до 4 000 байт.',
-           'История и сессии не удаляются. Основной Codex запускается с отдельным пакетом вместо resume длинной сессии. Его системные инструкции и инструменты учитываются отдельно. Байты не равны токенам.']
+           'История и сессии не удаляются. Основной Codex продолжает длинную сессию пользователя; ограниченный пакет нужен только при её отсутствии. Отдельный бюджет действует для текстового API-резерва. Байты не равны токенам.']
     with ledger(root) as db:
         exists=db.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='context_packets'").fetchone()
         row=db.execute('SELECT metadata FROM context_packets WHERE user=? ORDER BY id DESC LIMIT 1',(str(user),)).fetchone() if exists else None

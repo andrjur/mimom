@@ -19,7 +19,7 @@
 | codex_usage_session.py | Read task-scoped counter differences, never attribute thread totals to a task. | locate, events, counter, prepare, extract, measured, observable_actions |
 | compact_io.py | Small, factual per-stage token reports shared by both bots. | amount, inventory_line, lines |
 | context_budget.py | Bound API text context without modifying the conversation archive. | sent_time, digest, ContextTooLarge, size, clip, text_content, terms, excerpt, build, request_metadata |
-| context_history.py | Owner-scoped Telegram history packets; raw jobs and Codex sessions remain intact. | reference, history, packet, remember_thread, resume_for_job, remember_message |
+| context_history.py | Owner-scoped Telegram history packets; raw jobs and Codex sessions remain intact. | reference, history, packet, remember_thread, resume_for_job, select_thread, accept_thread, handoff_note, remember_message |
 | context_scopes.py | Named priorities inside one user's persistent conversation. Never erase a thread. | setup, command, prompt_context |
 | crm_backup.py | Private local CRM snapshots with pagination. No bot tokens in the backup. | backup |
 | crm_bot.py | Limited CRM command client. Credentials never enter model prompts. | matches, parse, NoRedirect, handle, request |

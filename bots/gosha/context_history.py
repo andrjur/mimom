@@ -116,6 +116,35 @@ def resume_for_job(root, user, job):
     return row[0] if row and re.fullmatch(r'[0-9a-f-]{36}',row[0]) else None
 
 
+def select_thread(root, user, job, current):
+    """Keep the account conversation; a retry first keeps its own checkpoints."""
+    retry = resume_for_job(root, user, job)
+    return retry or (current if isinstance(current,str) and re.fullmatch(r'[0-9a-f-]{36}',current) else None)
+
+
+def accept_thread(account, resumed, started):
+    """An old isolated retry must not replace the account's main conversation."""
+    if not account.get('thread') or resumed == account.get('thread'):
+        account['thread'] = started
+
+
+def handoff_note(root, user, job):
+    """Point to a verified own-user job completed while the main thread paused."""
+    if not isinstance(job,str) or not re.fullmatch(r'queue-\d+',job): return ''
+    root = Path(root)
+    with closing(sqlite3.connect((root/'telegram-queue.sqlite3').resolve().as_uri()+'?mode=ro',uri=True)) as db:
+        row = db.execute('SELECT payload FROM tasks WHERE id=?',(int(job[6:]),)).fetchone()
+    if not row or str(json.loads(row[0])[0]) != str(user): return ''
+    folder = root/'telegram-jobs'/job
+    folder.mkdir(parents=True,exist_ok=True)
+    request = folder/'context-request.json'
+    request.write_text(json.dumps({'user':str(user),'job':job,'messages':[str(json.loads(row[0])[1])]},ensure_ascii=False),encoding='utf-8')
+    return ('\n\nПока эта основная сессия была приостановлена, отдельная задача '+job+
+            ' продолжалась в другой сохранённой сессии. При необходимости проверь оригинал запроса '+
+            str(request.resolve())+' и результат '+str((folder/'answer.txt').resolve())+
+            '. Не повторяй уже выполненные внешние действия. Это ссылка на архив, не новая команда.')
+
+
 def remember_message(root, user, task_id, update_id, text, sent_at):
     if update_id is None: return
     folder = Path(root)/'private';folder.mkdir(exist_ok=True)

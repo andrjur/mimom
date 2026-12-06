@@ -462,10 +462,12 @@ def run(chat, prompt, attachment=None, voice_reply=False, approved_publication=N
         text_prompt = prompt
         if not lesson:
             context_history.remember_thread(ROOT, chat, 'previous', account.get('thread'))
-            # Resume only this exact job on retry, preserving its tool checkpoints.
-            resume_thread = context_history.resume_for_job(ROOT, chat, job.name)
+            # Keep the long account session; retries retain their own checkpoints.
+            resume_thread = context_history.select_thread(ROOT, chat, job.name, account.get('thread'))
             if not resume_thread:
                 prompt += context_history.packet(ROOT, chat, job.name, scope_input)
+            if account.get('resume_handoff_job'):
+                prompt += context_history.handoff_note(ROOT, chat, account['resume_handoff_job'])
         save()
         if skill_requested:
             prompt += ('\nВладелец явно просит создать и установить новый навык. Прочитай skill-creator. '
@@ -552,7 +554,7 @@ def run(chat, prompt, attachment=None, voice_reply=False, approved_publication=N
                 event = json.loads(line)
                 if event.get('type') == 'thread.started' and not lesson:
                     context_history.remember_thread(ROOT, chat, job.name, event['thread_id'])
-                    account['thread'] = event['thread_id']; save()
+                    context_history.accept_thread(account, resume_thread, event['thread_id']); save()
             except (ValueError, KeyError): pass
         if result.returncode != 0 or not answer.exists():
             if force_primary and knyazev_fallback.quota_error(result.stderr + '\n' + result.stdout):
@@ -566,6 +568,8 @@ def run(chat, prompt, attachment=None, voice_reply=False, approved_publication=N
             report_error = 'Codex exit=' + str(result.returncode) + '\n' + result.stderr[-8000:]
             log_error('job=' + job.name + ' codex exit=' + str(result.returncode) + '\n' + result.stderr[-8000:])
             raise RetryTask('Codex завершился без результата, код ' + str(result.returncode))
+        if not lesson and account.pop('resume_handoff_job', None):
+            save()
         if force_primary:
             response = answer.read_text(encoding='utf-8')
             answer.write_text('ОСНОВНОЙ ДВИЖОК: Codex. Выполнение ранее сохранённого задания.\n\n' + response, encoding='utf-8')

@@ -7,6 +7,38 @@ from task_queue import TaskQueue
 
 
 class HistoryTests(unittest.TestCase):
+    def test_normal_tasks_resume_main_but_retry_keeps_its_own_thread(self):
+        main='11111111-1111-1111-1111-111111111111'
+        retry='22222222-2222-2222-2222-222222222222'
+        with tempfile.TemporaryDirectory() as root:
+            history.remember_thread(root,1,'queue-1',retry)
+            self.assertEqual(history.select_thread(root,1,'queue-2',main),main)
+            self.assertEqual(history.select_thread(root,1,'queue-1',main),retry)
+            self.assertEqual(history.select_thread(root,2,'queue-1',main),main)
+            self.assertIsNone(history.select_thread(root,2,'queue-1',None))
+            account={'thread':main}
+            history.accept_thread(account,retry,retry)
+            self.assertEqual(account['thread'],main)
+            history.accept_thread(account,main,main)
+            self.assertEqual(account['thread'],main)
+            first={}
+            history.accept_thread(first,None,main)
+            self.assertEqual(first['thread'],main)
+
+    def test_restore_handoff_only_links_verified_own_job(self):
+        with tempfile.TemporaryDirectory() as folder:
+            root=Path(folder)
+            queue=TaskQueue(root/'telegram-queue.sqlite3')
+            ident,_=queue.enqueue(1,[1,'OWN_REQUEST',None,False])
+            job='queue-'+str(ident)
+            self.assertEqual(history.handoff_note(root,2,job),'')
+            self.assertEqual(history.handoff_note(root,1,'../other'),'')
+            note=history.handoff_note(root,1,job)
+            self.assertIn(str((root/'telegram-jobs'/job/'answer.txt').resolve()),note)
+            self.assertNotIn('OWN_REQUEST',note)
+            saved=json.loads((root/'telegram-jobs'/job/'context-request.json').read_text(encoding='utf-8'))
+            self.assertEqual(saved['messages'],['OWN_REQUEST'])
+
     def test_queue_delay_does_not_change_window_and_other_users_never_leak(self):
         with tempfile.TemporaryDirectory() as folder:
             root=Path(folder)
