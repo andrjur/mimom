@@ -1,0 +1,4 @@
+{
+  "model": "qwen/qwen3.8-flash",
+  "max_tokens": 1800
+}

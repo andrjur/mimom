@@ -1,0 +1,4 @@
+requests>=2.32,<3
+psutil>=6,<8
+youtube-transcript-api>=1,<2
+yt-dlp

@@ -1,0 +1,7 @@
+# Optional speech/media pipeline; install only when needed.
+faster-whisper
+numpy
+soundfile
+piper-tts
+Pillow
+PyMuPDF

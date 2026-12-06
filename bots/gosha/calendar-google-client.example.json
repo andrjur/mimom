@@ -1,0 +1,7 @@
+{
+  "enabled": false,
+  "client_id": "YOUR_WEB_APPLICATION_CLIENT_ID.apps.googleusercontent.com",
+  "client_secret": "YOUR_CLIENT_SECRET",
+  "redirect_uri": "https://YOUR_CALENDAR_HOST/calendar/oauth/callback",
+  "listen_port": 8791
+}
