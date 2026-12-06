@@ -31,6 +31,22 @@ class CompactTests(unittest.TestCase):
         self.assertEqual(compact_io.amount(10288),'10.3k')
         self.assertIn('0/0',compact_io.inventory_line([dict(tool='wait',stage='wait',input_tokens=0,output_tokens=0)]))
 
+    def test_top_three_groups_are_ranked_without_minimum_usage(self):
+        rows=[dict(tool=tool,input_tokens=incoming,output_tokens=outgoing) for tool,incoming,outgoing in
+              [('small',1,1),('second',20,30),('largest',70,1),('third',10,20)]]
+        text=compact_io.inventory_line(rows,limit=3)
+        self.assertIn('4 toolcalling, топ-3:',text)
+        self.assertIn('largest I/O 70/1',text)
+        self.assertIn('second I/O 20/30',text)
+        self.assertIn('third I/O 10/20',text)
+        self.assertNotIn('small I/O',text)
+        self.assertLess(text.index('largest'),text.index('second'))
+        self.assertLess(text.index('second'),text.index('third'))
+        self.assertIn('ещё групп: 1',text)
+        self.assertIn('small I/O 1/1',compact_io.inventory_line(rows))
+        zero=[dict(tool='zero',input_tokens=0,output_tokens=0)]
+        self.assertIn('zero I/O 0/0',compact_io.inventory_line(zero,limit=3))
+
     def test_exact_response_usage_and_linked_child_not_thread_total(self):
         with tempfile.TemporaryDirectory() as folder:
             root=Path(folder)

@@ -190,7 +190,7 @@ def token_lines(rows, images=False):
     return lines
 
 
-def action_summary(root, job, calls=()):
+def action_summary(root, job, calls=(), tool_limit=3):
     """Describe verified public tool activity, never internal model reasoning."""
     if not re.fullmatch(r'[A-Za-z0-9_-]{1,100}', job): return ''
     folder = Path(root)/'telegram-jobs'/job
@@ -202,7 +202,7 @@ def action_summary(root, job, calls=()):
         source='subagent' if row['provider']=='gonka-helper' else 'main')
         for row in calls if row['provider'] != 'codex']
     measured = compact_io.lines([row for row in rows if row.get('source')=='subagent'])
-    inventory = compact_io.inventory_line(actions.get('tools',[]))
+    inventory = compact_io.inventory_line(actions.get('tools',[]),limit=tool_limit)
     return '\n'.join(([inventory] if inventory else [])+measured)
 
 
@@ -226,7 +226,7 @@ def queue_created(root, job):
     except sqlite3.Error: return None
 
 
-def task_report(root, job):
+def task_report(root, job, tool_limit=3):
     with db(root) as con:
         runs = con.execute('SELECT * FROM runs WHERE job=? ORDER BY started', (job,)).fetchall()
         calls = con.execute('SELECT * FROM calls WHERE job=? ORDER BY created', (job,)).fetchall()
@@ -241,7 +241,7 @@ def task_report(root, job):
     except (OSError,ValueError): actions={}
     images=bool(actions.get('input_images'))
     lines.extend(token_lines(calls,images))
-    summary = action_summary(root, job, calls)
+    summary = action_summary(root, job, calls, tool_limit=tool_limit)
     if summary: lines.append(summary)
     if len(runs) > 1: lines.append('Попыток выполнения: ' + str(len(runs)))
     # Missing optional fields are silent; a single short note prevents partial
@@ -298,10 +298,10 @@ def command(root, user, chat, chat_type, text, owner):
         return 'Личные отчёты о задачах: ' + ('включены.' if tail[0] == 'on' else 'выключены. Команда /stats продолжает работать.')
     if tail == ['last']:
         with db(root) as con: row = con.execute('SELECT job FROM runs ORDER BY started DESC LIMIT 1').fetchone()
-        return (task_report(root,row[0]) or 'В журнале этой задачи нет usage') if row else 'Статистика ещё не накоплена.'
+        return (task_report(root,row[0],tool_limit=None) or 'В журнале этой задачи нет usage') if row else 'Статистика ещё не накоплена.'
     if len(tail) == 2 and tail[0] in ('task', 'задача'):
         job = 'queue-'+tail[1] if tail[1].isdigit() else tail[1]
-        return task_report(root, identifier(job)) or 'В журнале этой задачи нет usage'
+        return task_report(root, identifier(job),tool_limit=None) or 'В журнале этой задачи нет usage'
     if not tail: return report(root)
     if tail == ['all']: return report(root, None)
     if len(tail) == 1 and tail[0].isdigit() and 1 <= int(tail[0]) <= 366:

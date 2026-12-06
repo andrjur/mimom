@@ -92,6 +92,20 @@ class UsageTests(unittest.TestCase):
         self.assertEqual(send.call_count,1)
         self.assertFalse(stats.notification_inflight(self.root))
 
+    def test_auto_report_has_top_three_but_explicit_task_lists_all_tools(self):
+        handle=stats.begin(self.root,'queue-84',1)
+        stats.record_call(self.root,'queue-84',1,'api','test',dict(input_tokens=400,output_tokens=40))
+        stats.finish(self.root,handle,'completed')
+        folder=self.root/'telegram-jobs/queue-84';folder.mkdir(parents=True)
+        tools=[dict(tool='tool'+str(n),input_tokens=n,output_tokens=0) for n in range(1,5)]
+        (folder/'observed-actions.json').write_text(json.dumps({'tools':tools}),encoding='utf-8')
+        automatic=stats.task_report(self.root,'queue-84')
+        self.assertIn('топ-3',automatic)
+        self.assertNotIn('tool1 I/O',automatic)
+        manual=stats.command(self.root,1,1,'private','/stats task 84',1)
+        self.assertIn('tool1 I/O 1/0',manual)
+        self.assertIn('tool4 I/O 4/0',manual)
+
     def test_interrupted_send_is_unknown_and_opt_out_cancels_ready(self):
         handles=[]
         for job in ['queue-82','queue-83']:

@@ -15,7 +15,7 @@ def amount(value):
     return (f'{value/divisor:.{precision}f}'.rstrip('0').rstrip('.'))+unit
 
 
-def inventory_line(items):
+def inventory_line(items, limit=None):
     groups = {}
     for row in items:
         if row.get('shared_with'):continue
@@ -27,10 +27,17 @@ def inventory_line(items):
         def add(old,value):
             return old+value if type(old) is int and type(value) is int and value>=0 else None
         groups[key]=(count+1,add(incoming,row.get('input_tokens')),add(outgoing,row.get('output_tokens')))
+    # Rank by the sum of confirmed input and output, without a token threshold.
+    # Unknown values remain unknown; shared response costs were grouped above.
+    ordered=sorted(groups.items(),key=lambda pair: (
+        -sum(v for v in pair[1][1:] if type(v) is int),pair[0]))
+    selected=ordered if limit is None else ordered[:limit]
     parts=[]
-    for (label,tool),(count,incoming,outgoing) in groups.items():
+    for (label,tool),(count,incoming,outgoing) in selected:
         parts.append(label+(' ×'+str(count) if count>1 else '')+' I/O '+amount(incoming)+'/'+amount(outgoing))
-    return str(len(items))+' toolcalling: '+'; '.join(parts) if parts else ''
+    hidden=len(ordered)-len(selected)
+    heading=str(len(items))+' toolcalling'+(', топ-'+str(limit) if hidden else '')+': '
+    return heading+'; '.join(parts)+('; ещё групп: '+str(hidden) if hidden else '') if parts else ''
 
 
 def lines(rows):
