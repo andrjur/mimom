@@ -169,11 +169,15 @@ def make_readme(folder, manifest):
         'thread_token_usage к диалогу. Не складывать эти три уровня между собой. '
         'Счётчик reasoning_output_tokens является числом, а не текстом внутренних рассуждений.', '',
         '## Просмотр байтов в PowerShell', '',
-        'Копировать только команды внутри блока. Каждая строка работает отдельно, '
-        'из любой папки PowerShell, без предварительного задания переменной:', '', '```powershell',
-        'Get-Content -LiteralPath '+quoted(trace_file)+' -Raw -Encoding UTF8',
-        'Get-FileHash -LiteralPath '+quoted(trace_file)+' -Algorithm SHA256',
-        'Format-Hex -LiteralPath '+quoted(trace_file), '```', '',
+        'Выполнять по одной команде. Space показывает следующую страницу, Enter следующую строку, '
+        'Q или Ctrl+C завершает просмотр. Колесо мыши прокручивает уже выведенный буфер. '
+        'Команды работают из любой папки и не меняют исходный файл.', '',
+        'Читаемый JSON постранично:', '', '```powershell',
+        'Get-Content -LiteralPath '+quoted(trace_file)+' -Raw -Encoding UTF8 | ConvertFrom-Json | ConvertTo-Json -Depth 20 | Out-Host -Paging', '```', '',
+        'Контрольная сумма:', '', '```powershell',
+        'Get-FileHash -LiteralPath '+quoted(trace_file)+' -Algorithm SHA256', '```', '',
+        'Байты постранично:', '', '```powershell',
+        'Format-Hex -LiteralPath '+quoted(trace_file)+' | Out-Host -Paging', '```', '',
         'Повторная проверка всех экспортированных записей и их исходных диапазонов:', '', '```powershell',
         '& '+quoted(sys.executable)+' '+quoted(script)+' --verify '+quoted(folder.resolve()), '```', '',
         '## Связанные журналы бота', '',
