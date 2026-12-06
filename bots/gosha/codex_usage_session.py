@@ -111,6 +111,7 @@ def observable_actions(root, job, output, snapshot, sessions=None):
     active = False
     actions = {'tool_calls':0, 'wait_calls':0, 'short_wait_calls':0, 'stages':[], 'tools':[],'input_images':False}
     pending = set()
+    pending_tools = []
     previous_view = False
     spawn_calls, child_ids, responses = {}, {}, set()
     for event in events(path, snapshot.get('offset',0)):
@@ -124,13 +125,16 @@ def observable_actions(root, job, output, snapshot, sessions=None):
         if not active: continue
         if event.get('type') == 'response_item' and payload.get('type') in ('function_call','custom_tool_call'):
             actions['tool_calls'] += 1
-            name = payload.get('name','').split('.')[-1]
+            raw_name=payload.get('name','')
+            name = raw_name.split('.')[-1]
             args = payload.get('arguments',payload.get('input',''))
             if not isinstance(args,str): args = ''
             tags = []
+            direct={'view_image':'view','apply_patch':'edit','imagegen':'generate','image_gen__imagegen':'generate','web__run':'web'}
+            if name in direct:tags.append(direct[name])
             for tag, needle in (('generate','tools.image_gen__imagegen'), ('view','tools.view_image'),
                                 ('web','tools.web__run'), ('edit','tools.apply_patch')):
-                if needle in args: tags.append(tag)
+                if needle in args and tag not in tags: tags.append(tag)
             if 'SKILL.md' in args and ('Get-Content' in args or 'read_text' in args): tags.append('skills')
             if name == 'wait': tags.append('wait')
             pending.update(tags or ['answer'])
@@ -143,9 +147,11 @@ def observable_actions(root, job, output, snapshot, sessions=None):
                 if any(tool not in ('exec_command','apply_patch','view_image','web__run','write_stdin','clock__curr_time') for tool in nested):
                     ordinary=False
             own_tokens = 0 if ordinary and 'generate' not in tags else None
-            safe_name = name if re.fullmatch(r'[A-Za-z0-9_-]{1,100}',name) else 'tool'
-            actions['tools'].append({'tool':safe_name,'stage':tool_stage,
-                'input_tokens':own_tokens,'output_tokens':own_tokens})
+            safe_name = raw_name if re.fullmatch(r'[A-Za-z0-9_.-]{1,200}',raw_name) else 'tool'
+            actions['tools'].append({'tool':safe_name,'stage':tool_stage,'call_id':payload.get('call_id'),
+                'own_input_tokens':own_tokens,'own_output_tokens':own_tokens,
+                'input_tokens':None,'output_tokens':None,'usage_scope':'model_step'})
+            pending_tools.append(len(actions['tools'])-1)
             if name == 'spawn_agent':
                 spawn_calls[payload.get('call_id')] = 'image_child' if re.search(r'image|изображ|картин',args,re.I) else 'child'
             if name == 'wait':
@@ -185,6 +191,13 @@ def observable_actions(root, job, output, snapshot, sessions=None):
             stage = next(iter(pending)) if len(pending)==1 else ('mixed' if pending else ('after_view' if previous_view else 'answer'))
             actions['stages'].append({'stage':stage, 'source':'main',
                 'input_tokens':use.get('input_tokens'), 'output_tokens':use.get('output_tokens')})
+            if pending_tools:
+                first=actions['tools'][pending_tools[0]]
+                first.update(input_tokens=use.get('input_tokens'),output_tokens=use.get('output_tokens'),step_response_id=response_id)
+                if len(pending_tools)>1:
+                    first['shared_members']=[actions['tools'][i].get('stage') or actions['tools'][i]['tool'] for i in pending_tools]
+                    for i in pending_tools[1:]:actions['tools'][i]['shared_with']=response_id or True
+                pending_tools.clear()
             previous_view = 'view' in pending
             pending.clear()
         if event.get('type') == 'event_msg' and payload.get('type') == 'task_complete':

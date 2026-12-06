@@ -115,6 +115,7 @@ def capture_codex(root, job, user, invoke, thread=None):
                 try: previous = json.loads(path.read_text(encoding='utf-8')) if path.is_file() else {}
                 except (OSError,ValueError): previous = {}
                 for stage in actions.get('stages',[]): stage['attempt_id'] = attempt_id
+                for tool in actions.get('tools',[]):tool['attempt_id']=attempt_id
                 actions['stages'] = previous.get('stages',[]) + actions.get('stages',[])
                 actions['tools'] = previous.get('tools',[]) + actions.get('tools',[])
                 actions['input_images'] = bool(previous.get('input_images') or actions.get('input_images'))

@@ -18,7 +18,10 @@ def amount(value):
 def inventory_line(items):
     groups = {}
     for row in items:
+        if row.get('shared_with'):continue
         label = LABELS.get(row.get('stage')) or row.get('tool','инструмент')
+        if row.get('shared_members'):
+            label=' + '.join(LABELS.get(member,member) for member in row['shared_members'])+' (общий шаг)'
         key=(label,row.get('tool',''))
         count, incoming, outgoing = groups.get(key,(0,0,0))
         def add(old,value):
