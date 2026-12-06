@@ -47,10 +47,15 @@ class SavvaTests(unittest.TestCase):
         self.assertEqual([call.args[1]['model'] for call in api.json.call_args_list],
             ['deepseek-v4-flash', 'glm-5.3-flash', 'minimax-2.7', 'qwen/qwen3.8-flash'])
         report = self.store.stats()
-        self.assertIn('Вход: 100.', report); self.assertIn('кэш: 50.', report)
+        self.assertIn('Вход: 100', report)
         self.assertNotIn('PRIVATE', report)
-        self.assertIn('вход 100', self.store.last_stats())
+        self.assertIn('Вход: 50 + кэш 50 = 100', self.store.last_stats())
         self.assertIn('RemoteError', self.store.last_stats())
+
+    def test_usage_equation_matches_owner_format(self):
+        rows=[dict(input_tokens=1545864,cached_tokens=1521024,output_tokens=2054)]
+        self.assertEqual(bot.token_lines(rows),['Вход: 24 840 + кэш 1 521 024 = 1 545 864','Выход: 2 054'])
+        self.assertEqual(bot.token_lines([dict(input_tokens=40,cached_tokens=None,output_tokens=10)]),['Вход: 40','Выход: 10'])
 
     def test_economical_order_manual_override_and_image_routing(self):
         self.assertEqual(bot.model_order(), ['deepseek','glm','minimax','qwen','omni'])

@@ -500,6 +500,11 @@ def run(chat, prompt, attachment=None, voice_reply=False, approved_publication=N
                        'Ничего не публикуй и заверши работу, чтобы бот запросил отдельное подтверждение. '
                        'При нехватке данных спроси пользователя и не создавай файл запроса.')
         answer = job / 'answer.txt'
+        if re.search(r'нарис|рисун|картин|изображ|мем', scope_input, re.I):
+            prompt += ('\nЕсли вызываешь image_gen, задай yield_time_ms=120000 в начальном exec и последующих wait. '
+                       'Не опрашивай генерацию через одну секунду: каждая такая проверка создаёт новое обращение модели '
+                       'с повторной передачей контекста. По завершении проверь каждую итоговую картинку один раз, '
+                       'повторно открывай только при найденной ошибке или изменении.')
         stage = 'codex launch'
         executable = codex_executable()
         image_input = media if media and media.suffix.lower() in ('.png','.jpg','.jpeg','.webp') else None

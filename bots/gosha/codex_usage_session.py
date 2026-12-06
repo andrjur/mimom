@@ -96,3 +96,41 @@ def measured(root, job, output, snapshot, sessions=None):
     # or unlocatable session has zero historical usage.
     if path is None or path.stat().st_ctime < snapshot['prepared']-2: return None
     return extract(path, root, job, 0, {key: 0 for key in KEYS})
+
+
+def observable_actions(root, job, output, snapshot, sessions=None):
+    """Whitelist public tool names and flags; ignore reasoning and message text."""
+    path = snapshot.get('path')
+    if path is None:
+        for line in (output or '').splitlines():
+            try: item = json.loads(line)
+            except ValueError: continue
+            if item.get('type') == 'thread.started': path = locate(item.get('thread_id'), sessions)
+    if path is None: return None
+    target = str((Path(root)/'telegram-jobs'/job/'output').resolve()).replace('\\','/')
+    active = False
+    actions = {'tool_calls':0, 'wait_calls':0, 'short_wait_calls':0}
+    for event in events(path, snapshot.get('offset',0)):
+        payload = event.get('payload') or {}
+        if event.get('type') == 'response_item' and payload.get('role') == 'user':
+            text = '\n'.join(c.get('text','') for c in payload.get('content',[]) if c.get('type')=='input_text')
+            requested = text.split(MARKER,1)[1].split('. Не сохраняй',1)[0].replace('\\','/') if MARKER in text else None
+            active = requested == target
+        if not active: continue
+        if event.get('type') == 'response_item' and payload.get('type') in ('function_call','custom_tool_call'):
+            actions['tool_calls'] += 1
+            name = payload.get('name','').split('.')[-1]
+            args = payload.get('arguments',payload.get('input',''))
+            if not isinstance(args,str): args = ''
+            if name == 'wait':
+                actions['wait_calls'] += 1
+                try:
+                    delay = json.loads(args).get('yield_time_ms')
+                    if type(delay) is int and delay <= 1000: actions['short_wait_calls'] += 1
+                except (ValueError,TypeError,AttributeError): pass
+            for flag, needle in (('image_generation','tools.image_gen__imagegen'),('image_view','tools.view_image'),
+                                 ('web','tools.web__run'),('file_edit','tools.apply_patch')):
+                if needle in args: actions[flag] = True
+            if 'SKILL.md' in args and ('Get-Content' in args or 'read_text' in args): actions['skill_read'] = True
+        if event.get('type') == 'event_msg' and payload.get('type') == 'task_complete': return actions
+    return None

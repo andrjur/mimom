@@ -105,6 +105,14 @@ def capture_codex(root, job, user, invoke, thread=None):
         # verified session boundary leave the task's usage unknown, never guess.
         safe_call(root, job, user, 'codex', model, usage,
                   time.monotonic()-start, status, 'session-delta-live')
+        try:
+            actions = codex_usage_session.observable_actions(root, job, output, snapshot) if snapshot else None
+            if actions:
+                path = Path(root)/'telegram-jobs'/job/'observed-actions.json'
+                path.parent.mkdir(parents=True, exist_ok=True)
+                path.write_text(json.dumps(actions), encoding='utf-8')
+        except Exception:
+            pass
     try:
         result = invoke()
     except Exception as exc:
@@ -156,6 +164,42 @@ def number(value):
     return 'нет данных' if value is None else f'{int(value):,}'.replace(',', ' ')
 
 
+def token_lines(rows):
+    use = totals(rows)
+    lines = []
+    if use['input_tokens'] is not None:
+        # A partial cache subtotal cannot define a complete uncached subtotal.
+        complete = bool(rows) and all(r['input_tokens'] is not None and r['cached_tokens'] is not None
+            and 0 <= r['cached_tokens'] <= r['input_tokens'] for r in rows)
+        value = (number(use['input_tokens']-use['cached_tokens'])+' + кэш '+number(use['cached_tokens'])+
+                 ' = '+number(use['input_tokens'])) if complete else number(use['input_tokens'])
+        lines.append('Вход: '+value)
+    if use['output_tokens'] is not None:
+        lines.append('Выход: '+number(use['output_tokens']))
+    return lines
+
+
+def action_summary(root, job):
+    """Describe verified public tool activity, never internal model reasoning."""
+    if not re.fullmatch(r'[A-Za-z0-9_-]{1,100}', job): return ''
+    folder = Path(root)/'telegram-jobs'/job
+    path = folder/'observed-actions.json'
+    if not path.is_file(): return ''
+    try: actions = json.loads(path.read_text(encoding='utf-8'))
+    except (OSError, ValueError): return ''
+    labels = {'skill_read':'запрошено чтение инструкций', 'image_generation':'запрошена генерация изображений',
+              'image_view':'запрошена проверка изображений', 'web':'запрошены веб-источники',
+              'file_edit':'вызвано редактирование файлов'}
+    parts = [label for key,label in labels.items() if actions.get(key) is True]
+    output = folder/'output'
+    images = sum(p.is_file() and p.suffix.lower() in ('.png','.jpg','.jpeg','.webp') for p in output.iterdir()) if output.is_dir() else 0
+    if images: parts.append('итоговых изображений: '+str(images))
+    if type(actions.get('wait_calls')) is int and actions['wait_calls'] > 0:
+        parts.append('проверок ожидания: '+str(actions['wait_calls']))
+    value = 'Действия: '+'; '.join(parts) if parts else ''
+    return value if len(value) < 600 else ''
+
+
 def duration(value):
     if value is None: return 'нет данных'
     seconds = round(max(0, value))
@@ -185,16 +229,16 @@ def task_report(root, job):
     direct = not calls and runs and all(r['kind'] in ('calendar', 'crm') for r in runs)
     if direct: use = {key: 0 for key in FIELDS}
     lines = []
-    if direct: return 'Без обращения к модели: 0 токенов.'
-    for label, key in (('Вход', 'input_tokens'), ('Выход', 'output_tokens'),
-                       ('Из входа кэш', 'cached_tokens'), ('Из выхода рассуждения', 'reasoning_tokens')):
-        if use[key] is not None: lines.append(label + ': ' + number(use[key]) + '.')
-    if len(runs) > 1: lines.append('Попыток выполнения: ' + str(len(runs)) + '.')
+    if direct: return 'Без обращения к модели: 0 токенов'
+    lines.extend(token_lines(calls))
+    summary = action_summary(root, job)
+    if summary: lines.append(summary)
+    if len(runs) > 1: lines.append('Попыток выполнения: ' + str(len(runs)))
     # Missing optional fields are silent; a single short note prevents partial
     # accounting being mistaken for a complete measurement.
     if not calls or any(c['input_tokens'] is None or c['output_tokens'] is None for c in calls):
         lines.append('Расход токенов ' + ('частично известен.' if any(use[k] is not None for k in ('input_tokens', 'output_tokens')) else 'не получен.'))
-    return '\n'.join(lines)
+    return '\n'.join(line.rstrip('.') for line in lines)
 
 
 def report(root, days=1, now=None):
@@ -213,9 +257,7 @@ def report(root, days=1, now=None):
              '. Повторов: ' + str(sum(r['status']=='retry' for r in runs)) + '.',
              'Суммарное время работы: ' + duration(sum(r['duration'] or 0 for r in runs)) + '.',
              'Записей расхода CLI/API: ' + str(len(calls)) + '; с известным общим расходом: ' + str(sum(c['total_tokens'] is not None for c in calls)) + '.',
-             'Вход: ' + number(use['input_tokens']) + '. Выход: ' + number(use['output_tokens']) + '.',
-             'Всего токенов по известным счётчикам: ' + number(use['total_tokens']) + '.',
-             'Из них кэш входа: ' + number(use['cached_tokens']) + '. Рассуждения выхода: ' + number(use['reasoning_tokens']) + '.']
+             *token_lines(calls)]
     finished = [r for r in runs if r['duration'] is not None]
     if finished:
         lines.append('Среднее время одной попытки: ' + duration(sum(r['duration'] for r in finished)/len(finished)) + '.')

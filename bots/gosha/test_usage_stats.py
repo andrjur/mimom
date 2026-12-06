@@ -53,8 +53,8 @@ class UsageTests(unittest.TestCase):
         handle=stats.begin(self.root,'queue-284',1)
         stats.record_call(self.root,'queue-284',1,'rusgpt','qwen/model',{'prompt_tokens':40,'completion_tokens':10})
         stats.finish(self.root,handle,'completed')
-        self.assertEqual('Вход: 40.\nВыход: 10.',stats.command(self.root,1,1,'private','/stats last',1))
-        self.assertIn('Вход: 40.',stats.command(self.root,1,1,'private','/stats task 284',1))
+        self.assertEqual('Вход: 40\nВыход: 10',stats.command(self.root,1,1,'private','/stats last',1))
+        self.assertIn('Вход: 40',stats.command(self.root,1,1,'private','/stats task 284',1))
         self.assertIn('за 7 дней',stats.command(self.root,1,1,'private','/stats@GoshaBot 7',1))
         self.assertIn('за всё время',stats.command(self.root,1,1,'private','/статистика all',1))
         self.assertIn('выключены',stats.command(self.root,1,1,'private','/stats off',1))
@@ -75,14 +75,14 @@ class UsageTests(unittest.TestCase):
     def test_direct_command_explicitly_reports_zero_not_unknown(self):
         handle=stats.begin(self.root,'calendar-1',1,'calendar');stats.finish(self.root,handle,'completed')
         report=stats.task_report(self.root,'calendar-1')
-        self.assertEqual(report,'Без обращения к модели: 0 токенов.')
+        self.assertEqual(report,'Без обращения к модели: 0 токенов')
 
     def test_historical_durations_idempotent_and_no_prompt_copied(self):
         events=[{'kind':'task_start','job':'queue-1','user':'1','time':'2026-12-06T10:00:00','request':'PRIVATE_KEY'},
                 {'kind':'task_end','job':'queue-1','user':'1','time':'2026-12-06T10:02:00'}]
         (self.root/'telegram-events.jsonl').write_text('\n'.join(map(json.dumps,events)),encoding='utf-8')
         self.assertEqual(stats.import_durations(self.root),1);self.assertEqual(stats.import_durations(self.root),0)
-        self.assertEqual('Расход токенов не получен.',stats.task_report(self.root,'queue-1'))
+        self.assertEqual('Расход токенов не получен',stats.task_report(self.root,'queue-1'))
         with stats.db(self.root) as con:self.assertNotIn('PRIVATE_KEY',str(list(con.execute('SELECT * FROM runs'))))
 
     def test_session_backfill_uses_cumulative_delta_and_terminal_boundary(self):
@@ -161,6 +161,32 @@ class UsageTests(unittest.TestCase):
             for unwanted in ('Статистика','Всего','нет данных','Начало','суммарно','Последняя','completed','cli','мин','кэш','рассуждения'):
                 self.assertNotIn(unwanted,text)
             self.assertEqual('Попыток выполнения' in text,attempt==1)
+
+    def test_requested_cache_equation_and_no_reasoning_text_or_periods(self):
+        stats.record_call(self.root,'queue-294',1,'codex','model',dict(input_tokens=1545864,
+            cached_tokens=1521024,output_tokens=2054,reasoning_tokens=228))
+        self.assertEqual(stats.task_report(self.root,'queue-294'),
+            'Вход: 24 840 + кэш 1 521 024 = 1 545 864\nВыход: 2 054')
+        stats.record_call(self.root,'queue-294',1,'api','other',dict(input_tokens=100,output_tokens=2))
+        self.assertNotIn('+ кэш',stats.task_report(self.root,'queue-294'))
+
+    def test_public_actions_ignore_internal_reasoning_and_only_show_short_safe_summary(self):
+        path=self.root/'session.jsonl'
+        prompt=sessions.MARKER+str(self.root/'telegram-jobs/queue-1/output')+'. Не сохраняй промежуточные файлы.'
+        events=[{'type':'response_item','payload':{'role':'user','content':[{'type':'input_text','text':prompt}]}},
+            {'type':'response_item','payload':{'type':'reasoning','summary':[{'text':'DO_NOT_DISCLOSE'}]}},
+            {'type':'response_item','payload':{'type':'function_call','name':'functions.wait','arguments':'{"yield_time_ms":1000}'}},
+            {'type':'response_item','payload':{'type':'function_call','name':'exec','arguments':'tools.image_gen__imagegen({prompt:"PRIVATE_PROMPT"})'}},
+            {'type':'event_msg','payload':{'type':'task_complete'}}]
+        path.write_text('\n'.join(map(json.dumps,events)),encoding='utf-8')
+        actions=sessions.observable_actions(self.root,'queue-1','',{'path':path,'offset':0})
+        self.assertEqual(actions['wait_calls'],1);self.assertEqual(actions['short_wait_calls'],1)
+        self.assertNotIn('DO_NOT_DISCLOSE',str(actions));self.assertNotIn('PRIVATE_PROMPT',str(actions))
+        folder=self.root/'telegram-jobs/queue-1';folder.mkdir(parents=True)
+        (folder/'observed-actions.json').write_text(json.dumps({**actions,'ignored':'DO_NOT_DISCLOSE'}))
+        summary=stats.action_summary(self.root,'queue-1')
+        self.assertLess(len(summary),600);self.assertIn('генерация изображений',summary)
+        self.assertNotIn('DO_NOT_DISCLOSE',summary)
 
     def test_repair_legacy_cumulative_call_is_audited_and_idempotent(self):
         path=self.root/'session.jsonl'

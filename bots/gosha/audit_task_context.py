@@ -21,7 +21,9 @@ def inspect(session, job):
                 active = ('telegram-jobs/'+job+'/output') in text.replace('\\', '/')
                 if active:
                     prompt_chars = len(text)
-                    start = text.find('Недавняя текстовая переписка этого пользователя')
+                    starts = [text.find(marker) for marker in ('Недавняя текстовая переписка этого пользователя',
+                        'Выбранные фрагменты переписки с резервным движком')]
+                    start = min((value for value in starts if value >= 0), default=-1)
                     end = text.find('При повторной попытке сначала проверь')
                     continuity_chars = end-start if 0 <= start < end else 0
                     if catalog:
@@ -38,8 +40,8 @@ def inspect(session, job):
         if active and event.get('type') == 'response_item':
             if payload.get('type') in ('function_call', 'custom_tool_call'):
                 value = payload.get('arguments', payload.get('input', ''))
-                for name in ('humanizer', 'write-like-me'):
-                    if name in value and 'SKILL.md' in value: selected.add(name)
+                if isinstance(value, str):
+                    selected.update(re.findall(r'([A-Za-z0-9_-]+)/SKILL\.md', value.replace('\\\\','/')))
             if payload.get('type') in ('function_call_output', 'custom_tool_call_output'):
                 outputs.append(len(str(payload.get('output', ''))))
         if active and event.get('type') == 'event_msg' and payload.get('type') == 'task_complete': break
@@ -69,9 +71,9 @@ def main():
     inventory = folder/('skill-inventory-'+args.job+'.md')
     inventory.write_text('# Каталог навыков в снимке '+args.job+'\n\n'
         'В начальном каталоге '+str(result['skill_catalog_entry_count'])+' записей и '
-        +str(len(result['skill_catalog_unique_names']))+' уникальных имён. visualize:visualize продублирован. '
+        +str(len(result['skill_catalog_unique_names']))+' уникальных имён. '
         'Это названия, описания и пути, а не полный текст всех SKILL.md. '
-        'В ходе этой задачи замечено чтение humanizer и write-like-me.\n\n'
+        'В вызовах инструментов замечены документы: '+', '.join(result['selected_skill_documents_observed'])+'.\n\n'
         +'\n'.join(str(i)+'. '+name for i, name in enumerate(result['skill_catalog_unique_names'], 1))+'\n', encoding='utf-8')
     print(json.dumps({'report': str(target), 'inventory': str(inventory), 'requests': len(result['requests']), 'totals': result['totals']}))
 

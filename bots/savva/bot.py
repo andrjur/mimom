@@ -186,11 +186,7 @@ class Store:
     def stats(self, days=1):
         since = time.time()-days*86400
         with self.tx() as c: rows = c.execute('SELECT * FROM calls WHERE created>=?', (since,)).fetchall()
-        lines = []
-        for label, key in (('Вход', 'input_tokens'), ('Выход', 'output_tokens'),
-                           ('Из входа кэш', 'cached_tokens'), ('Из выхода рассуждения', 'reasoning_tokens')):
-            known = [r[key] for r in rows if r[key] is not None]
-            if known: lines.append(label+': '+f'{sum(known):,}'.replace(',', ' ')+'.')
+        lines = token_lines(rows)
         if not lines: return 'Счётчиков токенов пока нет.'
         return '\n'.join(lines)
 
@@ -212,10 +208,8 @@ class Store:
             rows = c.execute('SELECT * FROM calls WHERE job=(SELECT job FROM calls ORDER BY id DESC LIMIT 1) ORDER BY id').fetchall()
         lines = []
         for row in rows:
-            parts = [row['provider']+' / '+row['model']+': '+row['status']]
-            for label, key in (('вход', 'input_tokens'), ('выход', 'output_tokens'), ('из входа кэш', 'cached_tokens')):
-                if row[key] is not None: parts.append(label+' '+str(row[key]))
-            lines.append('; '.join(parts)+'.')
+            lines.append(row['provider']+' / '+row['model']+': '+row['status'])
+            lines.extend(token_lines([row]))
         return '\n'.join(lines) or 'Обращений к моделям пока нет.'
 
 
@@ -227,6 +221,23 @@ def authorized(message, env):
 
 def integer(value):
     return value if type(value) is int and value >= 0 else None
+
+
+def token_lines(rows):
+    def fmt(value): return f'{value:,}'.replace(',', ' ')
+    known_in = [row['input_tokens'] for row in rows if row['input_tokens'] is not None]
+    known_out = [row['output_tokens'] for row in rows if row['output_tokens'] is not None]
+    lines = []
+    if known_in:
+        total = sum(known_in)
+        complete = bool(rows) and all(row['input_tokens'] is not None and row['cached_tokens'] is not None
+            and 0 <= row['cached_tokens'] <= row['input_tokens'] for row in rows)
+        if complete:
+            cached = sum(row['cached_tokens'] for row in rows)
+            lines.append('Вход: '+fmt(total-cached)+' + кэш '+fmt(cached)+' = '+fmt(total))
+        else: lines.append('Вход: '+fmt(total))
+    if known_out: lines.append('Выход: '+fmt(sum(known_out)))
+    return lines
 
 
 def record_usage(store, job, provider, model, started, status, usage=None):
