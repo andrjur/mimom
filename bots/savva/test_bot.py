@@ -1,10 +1,11 @@
 import json
+from contextlib import closing
 from pathlib import Path
 import sys
 from tempfile import TemporaryDirectory
 from types import SimpleNamespace
 import unittest
-from unittest.mock import Mock
+from unittest.mock import Mock, patch
 
 if sys.platform == 'win32':
     sys.modules.setdefault('resource', SimpleNamespace(RUSAGE_SELF=0, getrusage=lambda _: SimpleNamespace(ru_maxrss=0)))
@@ -58,6 +59,66 @@ class SavvaTests(unittest.TestCase):
         rows=[dict(input_tokens=1545864,cached_tokens=1521024,output_tokens=2054)]
         self.assertEqual(bot.token_lines(rows),['Вход: 24.8k + кэш 1.521M = 1.546M txt','Выход: 2.1k txt'])
         self.assertEqual(bot.token_lines([dict(input_tokens=40,cached_tokens=None,output_tokens=10)]),['Вход: 40 txt','Выход: 10 txt'])
+
+    def test_meta_uses_successful_route_and_provider_reported_model(self):
+        api=Mock();api.json.side_effect=[bot.RemoteError(503),{
+            'model':'upstream/glm-5.3-flash','choices':[{'message':{'content':'Готово'}}],
+            'usage':{'prompt_tokens':100,'completion_tokens':20}}]
+        bot.generate(self.store,self.env,self.job(),'Привет',api)
+        report=self.store.model_report('1')
+        self.assertIn('ИИ: Gonka / Knyazev AI · glm-5.3-flash',report)
+        self.assertIn('API: upstream/glm-5.3-flash',report)
+        self.assertIn('deepseek-v4-flash [ошибка] → glm-5.3-flash [ответ]',report)
+        self.assertIn('glm-5.3-flash',self.store.last_stats())
+        self.assertNotIn('glm',self.store.model_report('2'))
+        self.assertNotIn('PRIVATE',report)
+
+    def test_meta_commands_and_typo_question_use_no_paid_request(self):
+        api=Mock();api.json.return_value={'choices':[{'message':{'content':'Да'}}]}
+        bot.generate(self.store,self.env,self.job(),'Привет',api)
+        with patch.object(bot,'generate') as generate:
+            for ident,text in enumerate(['/meta','/model last','Это диасик сейчас был на гонке?','На какой модели ты работаешь?','/cache'],2):
+                reply=bot.dispatch(self.store,self.env,self.job(text,ident),Mock())
+                self.assertIn('deepseek-v4-flash',reply)
+            generate.assert_not_called()
+        for text in ['Сравни DeepSeek и Qwen','Ты можешь написать модель станка?','Это дипсик? Объясни его архитектуру']:
+            self.assertFalse(bot.model_question(text))
+
+    def test_metadata_footer_stays_out_of_model_history(self):
+        def fake_generate(store,env,job,content):
+            bot.record_usage(store,job['id'],'gonka','deepseek-v4-flash',0,'completed',{'prompt_tokens':10,'completion_tokens':2})
+            return 'Содержательный ответ'
+        with patch.object(bot,'generate',side_effect=fake_generate):
+            reply=bot.dispatch(self.store,self.env,self.job(),Mock())
+        self.assertIn('ИИ: Gonka / Knyazev AI · deepseek-v4-flash',reply)
+        self.assertIn('Вход: 10 txt',reply)
+        with self.store.tx() as c:
+            saved=c.execute("SELECT content FROM history WHERE role='assistant'").fetchone()[0]
+        self.assertEqual(saved,'Содержательный ответ')
+
+    def test_cache_supports_native_and_compatible_usage_without_inventing_hits(self):
+        job=self.job()
+        bot.record_usage(self.store,job['id'],'gonka','deepseek-v4-flash',0,'completed',{
+            'prompt_tokens':100,'completion_tokens':10,'prompt_cache_hit_tokens':80})
+        self.assertIn('Кэш входа: 80 из 100 (80.0%)',self.store.cache_report('1'))
+        self.assertNotIn('80',self.store.cache_report('2'))
+        bot.record_usage(self.store,job['id'],'rusgpt','qwen/qwen3.8-flash',0,'completed',{
+            'input_tokens':100,'output_tokens':10,'input_tokens_details':{'cached_tokens':0}})
+        self.assertIn('Кэш входа: 0 из 100',self.store.cache_report('1'))
+        bot.record_usage(self.store,job['id'],'gonka','test',0,'completed',{
+            'prompt_tokens':100,'prompt_tokens_details':{'cached_tokens':101}})
+        self.assertIn('API не передал',self.store.cache_report('1'))
+
+    def test_existing_usage_schema_migrates_without_losing_rows(self):
+        import sqlite3
+        folder=Path(self.tmp.name)/'legacy';folder.mkdir()
+        with closing(sqlite3.connect(folder/'savva.sqlite3')) as c,c:
+            c.execute('CREATE TABLE calls(id INTEGER PRIMARY KEY,job INTEGER,provider TEXT,model TEXT,created REAL,duration REAL,status TEXT,input_tokens INTEGER,output_tokens INTEGER,cached_tokens INTEGER,reasoning_tokens INTEGER,cost REAL)')
+            c.execute("INSERT INTO calls(id,provider,model,status) VALUES(1,'gonka','old','completed')")
+        store=bot.Store(folder)
+        with store.tx() as c:
+            row=c.execute('SELECT model,response_model FROM calls').fetchone()
+        self.assertEqual(tuple(row),('old',None))
 
     def test_economical_order_manual_override_and_image_routing(self):
         self.assertEqual(bot.model_order(), ['deepseek','glm','minimax','qwen','omni'])
