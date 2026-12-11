@@ -297,7 +297,7 @@ def command(root, user, chat, chat_type, text, owner):
             if tail[0]=='off': con.execute("UPDATE notifications SET status='cancelled' WHERE status='ready'")
         return 'Личные отчёты о задачах: ' + ('включены.' if tail[0] == 'on' else 'выключены. Команда /stats продолжает работать.')
     if tail == ['last']:
-        with db(root) as con: row = con.execute('SELECT job FROM runs ORDER BY started DESC LIMIT 1').fetchone()
+        with db(root) as con: row = con.execute('SELECT job FROM runs WHERE user=? ORDER BY started DESC LIMIT 1', (str(owner),)).fetchone()
         return (task_report(root,row[0],tool_limit=None) or 'В журнале этой задачи нет usage') if row else 'Статистика ещё не накоплена.'
     if len(tail) == 2 and tail[0] in ('task', 'задача'):
         job = 'queue-'+tail[1] if tail[1].isdigit() else tail[1]
@@ -309,9 +309,38 @@ def command(root, user, chat, chat_type, text, owner):
     return 'Команды: /stats, /stats 7, /stats 30, /stats all, /stats last, /stats task 284, /stats on, /stats off.'
 
 
+def configure_owner_notifications(root, owner):
+    """Guard automatic reports in SQLite, including an already running worker.
+
+    Numerical history remains available to the owner's explicit admin commands.
+    A handle must belong to both the configured owner and the reported job.
+    """
+    if owner is None: raise ValueError('Notification owner is required')
+    with db(root) as con:
+        con.execute('INSERT OR REPLACE INTO preferences VALUES (?,?)',
+                    ('notification_owner', str(owner)))
+        for operation, suffix in (('INSERT', 'insert'), ('UPDATE', 'update')):
+            con.execute('CREATE TRIGGER IF NOT EXISTS notifications_owner_' + suffix +
+                ' BEFORE ' + operation + ' ON notifications '
+                "WHEN NEW.status IN ('ready','sending') AND EXISTS "
+                "(SELECT 1 FROM preferences WHERE name='notification_owner') AND NOT EXISTS "
+                '(SELECT 1 FROM runs r JOIN preferences p ON p.value=r.user '
+                "WHERE p.name='notification_owner' AND r.id=NEW.id AND r.job=NEW.job) "
+                'BEGIN SELECT RAISE(IGNORE); END')
+        # Never change sent/unknown or a request that may already be in flight.
+        return con.execute("UPDATE notifications SET status='cancelled' WHERE status='ready' "
+            'AND NOT EXISTS (SELECT 1 FROM runs r WHERE r.id=notifications.id '
+            'AND r.job=notifications.job AND r.user=?)', (str(owner),)).rowcount
+
+
 def prepare_notification(root, owner, handle, job):
     """Persist before starting the background sender or finishing a queue task."""
     if owner is None or handle is None: return False
+    configure_owner_notifications(root, owner)
+    with db(root) as con:
+        if not con.execute('SELECT 1 FROM runs WHERE id=? AND job=? AND user=?',
+                           (handle[0], identifier(job), str(owner))).fetchone():
+            return False
     report=task_report(root,job)
     if not report:return False
     key = handle[0]

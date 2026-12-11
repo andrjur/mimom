@@ -68,15 +68,61 @@ class UsageTests(unittest.TestCase):
 
     def test_notifications_go_only_to_owner_once_and_unknown_not_retried(self):
         for failed in (False,True):
-            handle=stats.begin(self.root,'queue-'+str(failed),777)
+            handle=stats.begin(self.root,'queue-'+str(failed),1)
             stats.finish(self.root,handle,'completed')
-            stats.record_call(self.root,'queue-'+str(failed),777,'api','test',dict(input_tokens=4,output_tokens=2))
+            stats.record_call(self.root,'queue-'+str(failed),1,'api','test',dict(input_tokens=4,output_tokens=2))
             send=Mock(side_effect=TimeoutError) if failed else Mock(return_value={'message_id':12})
             stats.notify_owner(self.root,1,handle,'queue-'+str(failed),send)
             stats.notify_owner(self.root,1,handle,'queue-'+str(failed),send)
             self.assertEqual(send.call_count,1);self.assertEqual(send.call_args.args[0],1)
             with stats.db(self.root) as con:row=con.execute('SELECT status FROM notifications WHERE id=?',(handle[0],)).fetchone()
             self.assertEqual(row[0],'unknown' if failed else 'sent')
+
+    def test_other_users_are_not_auto_reported_but_accounting_is_preserved(self):
+        handle=stats.begin(self.root,'queue-90',777)
+        stats.record_call(self.root,'queue-90',777,'api','test',dict(input_tokens=40,output_tokens=2))
+        stats.finish(self.root,handle,'completed')
+        send=Mock()
+        with patch.object(stats,'task_report',side_effect=AssertionError('Foreign report read')):
+            stats.notify_owner(self.root,1,handle,'queue-90',send)
+        send.assert_not_called()
+        with stats.db(self.root) as con:
+            self.assertEqual(con.execute('SELECT count(*) FROM calls').fetchone()[0],1)
+            self.assertEqual(con.execute('SELECT count(*) FROM notifications').fetchone()[0],0)
+        self.assertIn('Вход: 40',stats.command(self.root,1,1,'private','/stats task 90',1))
+
+    def test_live_database_guard_blocks_old_worker_insert_and_claim(self):
+        own=stats.begin(self.root,'queue-91',1)
+        foreign=stats.begin(self.root,'queue-92',777)
+        unknown=stats.begin(self.root,'queue-93',777)
+        with stats.db(self.root) as con:
+            for h,j,status in [(foreign,'queue-92','ready'),(unknown,'queue-93','unknown')]:
+                con.execute('INSERT INTO notifications VALUES (?,?,NULL,?)',(h[0],status,j))
+        self.assertEqual(stats.configure_owner_notifications(self.root,1),1)
+        self.assertEqual(stats.configure_owner_notifications(self.root,1),0)
+        with stats.db(self.root) as con:
+            # Emulate the old loaded code, which has no Python owner check.
+            self.assertEqual(con.execute("INSERT OR IGNORE INTO notifications VALUES (?,'ready',NULL,?)",
+                ('missing-handle','queue-92')).rowcount,0)
+            self.assertEqual(con.execute("UPDATE notifications SET status='sending' WHERE id=?",
+                (foreign[0],)).rowcount,0)
+            self.assertEqual(con.execute("INSERT INTO notifications VALUES (?,'ready',NULL,?)",
+                (own[0],'queue-92')).rowcount,0)
+            self.assertEqual(con.execute("INSERT INTO notifications VALUES (?,'ready',NULL,?)",
+                (own[0],'queue-91')).rowcount,1)
+            states={r['id']:r['status'] for r in con.execute('SELECT * FROM notifications')}
+            self.assertEqual(states[foreign[0]],'cancelled')
+            self.assertEqual(states[unknown[0]],'unknown')
+
+    def test_last_selects_owners_job_and_handle_cannot_report_another_job(self):
+        own=stats.begin(self.root,'queue-94',1)
+        stats.record_call(self.root,'queue-94',1,'api','test',dict(input_tokens=41,output_tokens=2))
+        stats.finish(self.root,own,'completed')
+        foreign=stats.begin(self.root,'queue-95',777)
+        stats.record_call(self.root,'queue-95',777,'api','test',dict(input_tokens=99,output_tokens=2))
+        stats.finish(self.root,foreign,'completed')
+        self.assertIn('Вход: 41',stats.command(self.root,1,1,'private','/stats last',1))
+        self.assertFalse(stats.prepare_notification(self.root,1,own,'queue-95'))
 
     def test_prepared_notification_survives_restart_and_is_sent_once(self):
         handle=stats.begin(self.root,'queue-81',1)
