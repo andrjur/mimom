@@ -21,6 +21,7 @@ calendar-google-client.json
 *.lock
 *.pem
 *.key
+*.token
 personal-context/
 receipt-images/
 bot-runtime-deps/

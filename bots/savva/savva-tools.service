@@ -1,0 +1,29 @@
+[Unit]
+Description=Savva isolated local search and browser tools
+After=network-online.target
+
+[Service]
+Type=simple
+DynamicUser=yes
+StateDirectory=savva-tools
+StateDirectoryMode=0700
+LoadCredential=tool.token:/etc/savva-cloud/tool.token
+ExecStart=/opt/savva-tools/venv/bin/python /opt/savva-cloud/tool_service.py --token-file %d/tool.token --models /opt/savva-tools/models --render-only
+Restart=on-failure
+RestartSec=10
+NoNewPrivileges=yes
+PrivateTmp=yes
+PrivateDevices=yes
+ProtectSystem=strict
+ProtectHome=yes
+RestrictAddressFamilies=AF_INET AF_INET6 AF_UNIX
+MemoryHigh=224M
+MemoryMax=320M
+CPUQuota=50%
+TasksMax=128
+UMask=0077
+Environment=PYTHONUNBUFFERED=1
+Environment=HOME=/var/lib/savva-tools
+
+[Install]
+WantedBy=multi-user.target

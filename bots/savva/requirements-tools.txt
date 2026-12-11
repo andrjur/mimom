@@ -1,0 +1,2 @@
+# Install into a separate renderer environment, never the main bot environment.
+playwright>=1.48,<2

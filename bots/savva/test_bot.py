@@ -129,7 +129,7 @@ class SavvaTests(unittest.TestCase):
         content=[{'type':'text','text':'Что здесь?'},{'type':'image_url','image_url':{'url':'data:image/jpeg;base64,abc'}}]
         bot.generate(self.store,self.env,self.job(ident=2),content,api)
         self.assertEqual(api.json.call_args.args[1]['model'],'qwen/qwen3.8-flash')
-        self.assertEqual(api.json.call_args.args[1]['messages'][-1]['content'],content)
+        self.assertEqual(api.json.call_args.args[1]['messages'][-1]['content'][:len(content)],content)
 
     def test_history_and_notes_do_not_cross_users(self):
         with self.store.tx() as c:
