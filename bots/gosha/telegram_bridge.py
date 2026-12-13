@@ -237,13 +237,18 @@ def offer_publication(chat, request_path, outbox):
     api('sendMessage', {'chat_id':chat, 'text':message, 'reply_markup':json.dumps(keyboard)})
 
 def deliver_result(chat, job, account, approved_publication, voice_reply, scope_input):
+    from message_batch import input_warning
+    partial_notice = input_warning(job)
     answer = job / "answer.txt"
     outbox = job / "output"
     reliable_delivery.local.delivery = reliable_delivery.Delivery(job / "delivery.json")
     try:
         response = answer.read_text(encoding='utf-8').strip()
         response = re.sub(r':codex-file-citation\{[^}]*\}', '', response)
-        response = re.sub(r'(?<!!)\[[^\]]+\]\(<?[A-Za-z]:[/\\][^)]+\)', '', response).strip() or 'Задача выполнена.'
+        response = re.sub(r'(?<!!)\[[^\]]+\]\(<?[A-Za-z]:[/\\][^)]+\)', '', response).strip()
+        response = response or ('Подготовлены доступные файлы.' if partial_notice else 'Задача выполнена.')
+        if partial_notice:
+            response = partial_notice + '\n\nЧастичный результат:\n' + response
         delivered_images = deliver_rich(chat, response, outbox, api, send, upload)
         for file in outbox.rglob('*'):
             if not file.is_file() or file.is_symlink(): continue
@@ -258,7 +263,7 @@ def deliver_result(chat, job, account, approved_publication, voice_reply, scope_
                 try: upload(chat, file, 'document')
                 except Exception: raise RetryTask('Не доставлен файл: ' + file.name)
         request = job / 'publish-request.json'
-        if request.exists() and not approved_publication:
+        if request.exists() and not approved_publication and not partial_notice:
             try: offer_publication(chat, request, outbox)
             except Exception: send(chat, 'Не удалось подготовить подтверждение публикации. Публикация не выполнена.')
         if voice_reply and voice_preferences.allowed(account, scope_input):
@@ -342,6 +347,9 @@ def run(chat, prompt, attachment=None, voice_reply=False, approved_publication=N
     log_poll('task start job=' + job.name)
     try:
         if (job / 'ready.json').exists():
+            from message_batch import input_warning
+            if input_warning(job):
+                outcome = 'Ожидает материалов'
             ready = json.loads((job / 'ready.json').read_text(encoding='utf-8'))
             stage = 'delivery'
             deliver_result(chat, job, account, approved_publication, ready['voice_reply'], ready['scope_input'])
@@ -354,6 +362,13 @@ def run(chat, prompt, attachment=None, voice_reply=False, approved_publication=N
             prompt, scope_input = prepare(batch_messages, inbound, job / 'transcription', download,
                 lambda source, folder: transcribe(source, folder, progress=lambda done, total:
                     record('transcription_progress', job=job.name, user=str(chat), completed=done, total=total)))
+            from message_batch import input_warning, NeedsInput
+            if input_warning(job):
+                outcome = 'Ожидает материалов'
+                record('input_partial', job=job.name, user=str(chat),
+                       manifest=str(job / 'input-manifest.json'), status=outcome)
+                if approved_publication:
+                    raise NeedsInput(input_warning(job) + ' Публикация не запущена.')
             attachment = None
         if local_pdf:
             media = pathlib.Path(local_pdf)
@@ -597,7 +612,7 @@ def run(chat, prompt, attachment=None, voice_reply=False, approved_publication=N
         outcome = 'Повтор'
         raise
     except ValueError as exc:
-        outcome = 'Ошибка'
+        outcome = 'Ожидает материалов' if getattr(exc, 'needs_input', False) else 'Ошибка'
         report_error = str(exc)
         send(chat, str(exc))
     except Exception as exc:
@@ -606,7 +621,7 @@ def run(chat, prompt, attachment=None, voice_reply=False, approved_publication=N
         log_error('job=' + job.name + ' stage=' + stage + '\n' + traceback.format_exc())
         raise RetryTask('Этап ' + stage + ': ' + type(exc).__name__) from exc
     finally:
-        usage_stats.safe_finish(ROOT, stats_handle, {'Выполнено':'completed', 'Ошибка':'failed', 'Повтор':'retry'}.get(outcome, 'unknown'))
+        usage_stats.safe_finish(ROOT, stats_handle, {'Выполнено':'completed', 'Ошибка':'failed', 'Повтор':'retry', 'Ожидает материалов':'needs_input'}.get(outcome, 'unknown'))
         if stats_handle and outcome != 'Повтор':
             notify_usage(stats_handle, job.name)
         record('task_end', job=job.name, user=str(chat), topic=report_topic,
@@ -740,8 +755,11 @@ def queue_worker():
                 save()
                 send(args[0], reply)
             else:
-                if run(*args, force_primary=bool(queue.primary_followup(task_id))) == 'Ошибка':
+                run_status = run(*args, force_primary=bool(queue.primary_followup(task_id)))
+                if run_status == 'Ошибка':
                     result_status = 'failed'
+                elif run_status == 'Ожидает материалов':
+                    result_status = 'needs_input'
         except PrimaryDeferred as exc:
             queue.defer_primary(task_id, exc.due, exc.known)
             result_status = None

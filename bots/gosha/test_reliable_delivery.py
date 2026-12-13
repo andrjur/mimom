@@ -92,6 +92,44 @@ class RecoveryTests(unittest.TestCase):
         self.assertEqual(env['run'](1, 'translate', ('file-id', 'image.png', 'photo', 1)), 'Выполнено')
         self.assertEqual(len(calls), 1)
         self.assertEqual(calls[0][1], job)
+        (job / 'input-manifest.json').write_text(json.dumps({'attachments': [
+            {'name': 'large.mp4', 'status': 'unavailable'}]}), encoding='utf-8')
+        self.assertEqual(env['run'](1, 'translate'), 'Ожидает материалов')
+        self.assertEqual(len(calls), 2)
+
+    def test_partial_delivery_always_warns_and_never_offers_publication(self):
+        import re
+        import reliable_delivery
+        from unittest.mock import Mock
+        source = Path(__file__).with_name('telegram_bridge.py').read_text(encoding='utf-8')
+        fn = next(node for node in ast.parse(source).body
+                  if isinstance(node, ast.FunctionDef) and node.name == 'deliver_result')
+        (self.root / 'output').mkdir()
+        (self.root / 'answer.txt').write_text('Черновик курса', encoding='utf-8')
+        (self.root / 'publish-request.json').write_text('{}', encoding='utf-8')
+        (self.root / 'input-manifest.json').write_text(json.dumps({'attachments': [
+            {'name': 'lesson.mp4', 'status': 'unavailable'}]}), encoding='utf-8')
+        rich = Mock(return_value=set())
+        publication = Mock()
+        env = dict(reliable_delivery=reliable_delivery, re=re, deliver_rich=rich,
+                   offer_publication=publication, api=Mock(), send=Mock(), upload=Mock())
+        exec(compile(ast.Module(body=[fn], type_ignores=[]), '<delivery>', 'exec'), env)
+        env['deliver_result'](42, self.root, {}, None, False, 'Собери курс')
+        delivered = rich.call_args.args[1]
+        self.assertTrue(delivered.startswith('Неполный комплект материалов'))
+        self.assertIn('lesson.mp4', delivered)
+        self.assertIn('Черновик курса', delivered)
+        publication.assert_not_called()
+        self.assertIsNone(reliable_delivery.local.delivery)
+
+    def test_needs_input_is_not_automatically_retried_after_restart(self):
+        q = TaskQueue(self.root / 'queue.db', batch_window=0)
+        task_id, _ = q.enqueue(1, [42, 'Собери курс', None, False])
+        self.assertEqual(q.claim()[0], task_id)
+        q.finish(task_id, 'needs_input')
+        reopened = TaskQueue(self.root / 'queue.db', batch_window=0)
+        reopened.recover_retryable()
+        self.assertIsNone(reopened.claim())
 
     def test_scheduled_text_lesson_avoids_source_fetch_and_codex(self):
         from unittest.mock import Mock

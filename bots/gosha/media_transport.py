@@ -6,6 +6,11 @@ import time
 from urllib.parse import urlparse
 
 
+class MediaTooLarge(ValueError):
+    """A confirmed cloud download limit, not a transient network failure."""
+    needs_input = True
+
+
 def api_root(root):
     config = Path(root) / 'telegram-api-config.json'
     if not config.exists(): return 'https://api.telegram.org'
@@ -30,17 +35,17 @@ def size_error(category, size):
 def download(api, session, token, root_url, file_id, target, size=None, category=None):
     local = root_url != 'https://api.telegram.org'
     if not local and size and size > 20 * 1024 * 1024:
-        raise ValueError(size_error(category, size))
+        raise MediaTooLarge(size_error(category, size))
     try: info = api('getFile', {'file_id': file_id})
     except Exception as exc:
         response = getattr(exc, 'response', None)
         if response is not None and response.status_code == 400:
             try: too_big = 'file is too big' in response.json().get('description', '').lower()
             except (ValueError, AttributeError): too_big = False
-            if too_big: raise ValueError(size_error(category, size)) from None
+            if too_big: raise MediaTooLarge(size_error(category, size)) from None
         raise
     if not local and info.get('file_size', 0) > 20 * 1024 * 1024:
-        raise ValueError(size_error(category, info['file_size']))
+        raise MediaTooLarge(size_error(category, info['file_size']))
     source = info.get('file_path', '')
     if local and Path(source).is_absolute():
         shutil.copyfile(source, target)

@@ -4,7 +4,8 @@ from pathlib import Path
 import tempfile
 import unittest
 
-from message_batch import prepare, DEFAULT_PROMPT
+from message_batch import prepare, DEFAULT_PROMPT, NeedsInput, input_warning
+from media_transport import MediaTooLarge
 from task_queue import TaskQueue
 
 
@@ -158,6 +159,61 @@ class BatchTests(unittest.TestCase):
         self.assertIn('01-voice.ogg', prompt)
         self.assertIn('Продолжение', prompt)
         self.assertIn('распознать речь не удалось', prompt)
+
+    def test_large_video_does_not_hide_following_workbook_or_text(self):
+        attempts = []
+        def download(file_id, path, size, category):
+            attempts.append(file_id)
+            if category == 'video':
+                raise MediaTooLarge('Облачный предел 20 МБ')
+            path.write_bytes(b'workbook')
+        messages = [item(text='Собери курс'),
+                    item(text=DEFAULT_PROMPT, attachment=['large', 'lesson.mp4', 'video', 55_000_000]),
+                    item(text=DEFAULT_PROMPT, attachment=['small', 'workbook.docx', 'document', 54_263]),
+                    item(text='Это текст с уточнениями')]
+        prompt, scope = prepare(messages, self.root, self.root / 'transcription', download,
+                                lambda *args: self.fail('Missing video must not be transcribed'))
+        self.assertEqual(attempts, ['large', 'small'])
+        self.assertIn('03-workbook.docx', prompt)
+        self.assertIn('Это текст с уточнениями', scope)
+        self.assertIn('НЕ получено и НЕ изучено', prompt)
+        self.assertIn('Не публикуй', prompt)
+        self.assertNotIn('Пользователь приложил файл: ' + str(self.root / '02-lesson.mp4'), prompt)
+        manifest = json.loads((self.root / 'input-manifest.json').read_text(encoding='utf-8'))
+        self.assertEqual(manifest['state'], 'partial')
+        self.assertEqual([x['status'] for x in manifest['attachments']], ['unavailable', 'available'])
+        self.assertNotIn('large', json.dumps(manifest))
+        self.assertIn('lesson.mp4', input_warning(self.root))
+
+    def test_all_attachments_unavailable_stops_before_model(self):
+        def unavailable(*args):
+            raise MediaTooLarge('20 МБ')
+        with self.assertRaises(NeedsInput):
+            prepare([item(attachment=['large', 'video.mp4', 'video', 55_000_000])],
+                    self.root, self.root / 't', unavailable, lambda *args: None)
+        self.assertIn('video.mp4', input_warning(self.root))
+
+    def test_network_and_unexpected_failures_are_not_partial_successes(self):
+        for error in (TimeoutError('private token URL'), ValueError('invalid metadata')):
+            with self.subTest(error=type(error).__name__):
+                def unavailable(*args):
+                    raise error
+                with self.assertRaises(type(error)):
+                    prepare([item(attachment=['private-id', 'file.docx', 'document', 20])],
+                            self.root, self.root / 't', unavailable, lambda *args: None)
+                stored = (self.root / 'input-manifest.json').read_text(encoding='utf-8')
+                self.assertNotIn('private', stored)
+                self.assertEqual(json.loads(stored)['state'], 'interrupted')
+
+    def test_complete_packet_has_no_warning_and_retains_raw_file_on_asr_failure(self):
+        def download(file_id, path, *args):
+            path.write_bytes(b'audio')
+        prepare([item(attachment=['voice', 'voice.ogg', 'voice', 5])],
+                self.root, self.root / 't', download, lambda *args: None)
+        self.assertEqual(input_warning(self.root), '')
+        manifest = json.loads((self.root / 'input-manifest.json').read_text(encoding='utf-8'))
+        self.assertEqual(manifest['state'], 'complete')
+        self.assertEqual(manifest['attachments'][0]['speech'], 'unavailable')
 
 
 if __name__ == '__main__':
