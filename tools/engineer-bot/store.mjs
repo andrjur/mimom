@@ -1,0 +1,5 @@
+import {createCipheriv,createDecipheriv,randomBytes} from 'node:crypto';
+import fs from 'node:fs';import path from 'node:path';
+export function seal(data,key){const iv=randomBytes(12),c=createCipheriv('aes-256-gcm',Buffer.from(key,'hex'),iv);const body=Buffer.concat([c.update(JSON.stringify(data),'utf8'),c.final()]);return JSON.stringify({v:1,iv:iv.toString('hex'),tag:c.getAuthTag().toString('hex'),body:body.toString('base64')})}
+export function unseal(text,key){const p=JSON.parse(text);if(p.v!==1)throw Error('unsupported_state');const d=createDecipheriv('aes-256-gcm',Buffer.from(key,'hex'),Buffer.from(p.iv,'hex'));d.setAuthTag(Buffer.from(p.tag,'hex'));return JSON.parse(Buffer.concat([d.update(Buffer.from(p.body,'base64')),d.final()]).toString('utf8'))}
+export function openStore(file,key){if(!/^[a-f0-9]{64}$/i.test(key||''))throw Error('STATE_KEY must contain 32 random bytes');fs.mkdirSync(path.dirname(file),{recursive:true,mode:0o700});return {load:()=>fs.existsSync(file)?unseal(fs.readFileSync(file,'utf8'),key):{offset:0,users:{},outbox:[]},save(data){const tmp=file+'.tmp';fs.writeFileSync(tmp,seal(data,key),{mode:0o600});fs.renameSync(tmp,file)}}}
