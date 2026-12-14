@@ -41,7 +41,7 @@ for title,ep,model,keyname in [('Gonka','aiEndpoint','aiModel','aiKey'),('Rus-GP
  if not payload.get(ep):continue
  if not payload[ep].startswith('https://'):raise SystemExit('HTTPS provider endpoint required')
  print('Testing '+title+' (up to 25 seconds).',flush=True)
- answer=request_json(payload[ep],{'model':payload[model],'max_tokens':256,'messages':[{'role':'user','content':'Reply with the single word OK. This is a technical connection test.'}]},{'Authorization':'Bearer '+payload[keyname]})
+ answer=request_json(payload[ep],{'model':payload[model],'max_tokens':256,**({'enable_thinking':False} if title=='Gonka' else {}),'messages':[{'role':'user','content':'Reply with the single word OK. This is a technical connection test.'}]},{'Authorization':'Bearer '+payload[keyname]})
  content=answer.get('choices',[{}])[0].get('message',{}).get('content','')
  if not content:raise SystemExit(title+' returned no answer. Check selected model. No configuration changed.')
  print(title+' test passed on RUVDS.',flush=True)

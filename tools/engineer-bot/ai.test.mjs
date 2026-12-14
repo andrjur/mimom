@@ -22,3 +22,5 @@ test('reserve authentication and balance errors stop model iteration',async()=>{
 test('missing catalog sends no private record to reserve',async()=>{
  const u=user();u.pending='ai-fallback';let n=0;await handleAI(u,'Разрешаю резервному ИИ',env,async(url,o)=>{n++;assert.equal(o.method,undefined);return {ok:false,status:503}});assert.equal(n,1);
 });
+
+test('short Gonka analysis requests fast mode',async()=>{const u=user();u.pending='ai-primary';await handleAI(u,'Разрешаю передачу ИИ',env,async(url,o)=>{const body=JSON.parse(o.body);assert.equal(body.enable_thinking,false);return {ok:true,json:async()=>({choices:[{message:{content:'Ответ'}}]})}})});
