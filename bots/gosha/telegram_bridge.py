@@ -746,7 +746,13 @@ def queue_worker():
                 except Exception:
                     # A timeout may mean the photo arrived; do not retry it.
                     log_poll('receipt failed id=' + str(task_id))
-            if args[2] is None and (args[1] in ('/new', '/scope', '/scopes', '/engine', '/skills') or args[1].startswith(('/scope ', '/engine ', '/skills '))):
+            import direct_commands
+            if args[2] is None and direct_commands.handles(args[1]):
+                # Legacy commands queued before an update must not launch Codex either.
+                with state_lock:
+                    reply = direct_commands.handle(state, args[0], args[0], 'private', args[1], save)
+                if reply: send(args[0], reply)
+            elif args[2] is None and (args[1] in ('/new', '/scope', '/scopes', '/engine', '/skills') or args[1].startswith(('/scope ', '/engine ', '/skills '))):
                 reply = text_skill_library.command(profile(args[0]), args[1])
                 if reply is None:
                     reply = knyazev_fallback.command(profile(args[0]), args[1], args[0], state.get('owner'))
@@ -811,6 +817,16 @@ def process_update(update):
     secret_user = (secret_msg.get('from') or {}).get('id')
     secret_chat = secret_msg.get('chat') or {}
     secret_text = (secret_msg.get('text') or secret_msg.get('caption') or '').strip()
+    import direct_commands
+    if state.get('owner') and direct_commands.handles(secret_text):
+        with state_lock:
+            reply = direct_commands.handle(state, secret_user, secret_chat.get('id'),
+                                           secret_chat.get('type'), secret_text, save)
+        if reply:
+            send(secret_chat['id'], reply)
+            record('direct_command', user=str(secret_user),
+                   command=direct_commands.command(secret_text)[0], status='Без ИИ')
+        return
     if secret_text and secret_text.split()[0].split('@')[0].lower() in ('/stats', '/statistics', '/статистика'):
         stats_reply = usage_stats.command(ROOT, secret_user, secret_chat.get('id'), secret_chat.get('type'), secret_text, state.get('owner'))
         if secret_chat.get('type') == 'private' and secret_chat.get('id') == secret_user:
@@ -888,7 +904,7 @@ def process_update(update):
         candidate = text.removeprefix('/start ').strip()
         invite = state.get('invite', {})
         candidate_hash = hashlib.sha256(candidate.encode()).hexdigest()
-        if invite and time.time() < invite.get('expires', 0) and secrets.compare_digest(candidate_hash, invite.get('hash', '')):
+        if invite and direct_commands.valid_invite(state, invite) and time.time() < invite.get('expires', 0) and secrets.compare_digest(candidate_hash, invite.get('hash', '')):
             state.setdefault('authorized_users', {})[str(user['id'])] = {'name':user.get('first_name',''), 'username':user.get('username','')}
             state.pop('invite', None); profile(user['id']); save()
             send(chat['id'], 'Аккаунт привязан. Отправьте задачу.')
@@ -911,26 +927,6 @@ def process_update(update):
     if state.setdefault('user_labels', {}).get(str(user['id'])) != user_label:
         state['user_labels'][str(user['id'])] = user_label
         save()
-    if text == '/invite' and user['id'] == state['owner']:
-        code = create_invite()
-        send(chat['id'], 'Одноразовый код: ' + code + '\nДействует 15 минут и даёт полный доступ к боту. Передайте его только нужному человеку. Он должен отправить код боту в личном чате.')
-        return
-    if text == '/users' and user['id'] == state['owner']:
-        accounts = state.get('authorized_users', {})
-        lines = [str(uid) + ' ' + str(info.get('name','')) for uid, info in accounts.items()]
-        send(chat['id'], 'Подключённые дополнительные аккаунты:\n' + ('\n'.join(lines) if lines else 'Пока нет.'))
-        return
-    if text.startswith('/revoke ') and user['id'] == state['owner']:
-        target = text.split(maxsplit=1)[1].strip()
-        removed = state.get('authorized_users', {}).pop(target, None)
-        if removed is not None:
-            state.get('profiles', {}).pop(target, None); save()
-            send(chat['id'], 'Доступ аккаунта ' + target + ' отозван.')
-        else: send(chat['id'], 'Дополнительный аккаунт не найден.')
-        return
-    if text == '/start':
-        send(chat['id'], 'Отправьте задачу, документ, изображение, аудио, видео или видеокружок. Сообщения с паузой не больше 60 секунд собираются в одну цепочку. Обработка начинается через минуту после последнего сообщения, ответ общий по всем материалам. Темы по имени: /scope и /scopes. /new создаёт новую тему без стирания истории. Большая локальная аудиозапись: /audio "полный путь". Инициативные сообщения: /proactive. Картинка при приёме задания: /receipts.')
-        return
     if text and calendar_bot.intents.matches(text):
         calendar_service.enqueue(update['update_id'], chat['id'], text)
         return

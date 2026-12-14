@@ -1,6 +1,6 @@
 # Gosha source map / Карта исходников
 
-91 Python files. Runtime data and private credentials are excluded.
+93 Python files. Runtime data and private credentials are excluded.
 
 | File | Purpose | Classes and functions |
 |---|---|---|
@@ -26,6 +26,7 @@
 | crm_service.py | Persistent CRM queue, independent of model execution and quotas. | CrmService |
 | deploy_crm.py | Build and deploy CRM workflows using native data tables, no owner API key in workflows. | api, config, ensure_tables, Workflow, data_pipeline, control_workflow, worker_workflow, deploy |
 | diagnose_gosha.py | Read-only native-account diagnostic. Never consumes Telegram updates. | diagnose |
+| direct_commands.py | Local help and access management, never delegated to a language model. | command, handles, role, valid_invite, handle |
 | execution_permissions.py | Set execution permissions explicitly for both fresh and resumed requests. | sandbox_for, command |
 | export_task_trace.py | Owner-local evidence export. Preserve allowed JSONL records byte for byte. | sha, allowed, put, export, make_readme, verify, main |
 | filler_cleaner.py | Local, conservative filler removal for Telegram media. | _command, probe, filler, transcript_words, normalized, context_at, silence_ranges, semantic_decisions, find_fillers, remaining, clean |
@@ -33,8 +34,8 @@
 | knyazev_fallback.py | Text-only Gonka fallback with account-bound context and no tool execution. | quota_error, engine, command, session_messages, ledger, recent, continuity, context_report, generate |
 | long_audio.py | Bounded-memory ASR for long recordings, with complete timestamped output. | windows, transcribe |
 | media_plan.py | Owner-only editorial plan. Public themes and private conversation inbox stay separate. | rows, daily_text, capture, collect_sessions, bounded_lines, export_inbox, export_public, install_schedule |
-| media_transport.py | Cloud/local Telegram Bot API downloads with media-specific errors. | api_root, size_error, download |
-| message_batch.py | Prepare every item in a combined request, preserving order and attachments. | prepare |
+| media_transport.py | Cloud/local Telegram Bot API downloads with media-specific errors. | MediaTooLarge, api_root, size_error, download |
+| message_batch.py | Prepare every item in a combined request, preserving order and attachments. | NeedsInput, input_warning, prepare |
 | pdf_audio.py | Read PDF pages and send a visible JPEG plus audio for each page. | send_audio, send_picture, read_pdf |
 | personal_corpus.py | Read-only, account-bound source material shared by that account's scopes. | words, prompt_context |
 | piper_voice.py | Модуль локального бота. | synthesize |
@@ -64,6 +65,7 @@
 | test_context_budget.py | Модуль локального бота. | ContextBudgetTests |
 | test_context_history.py | Модуль локального бота. | HistoryTests |
 | test_crm.py | Модуль локального бота. | CrmTests |
+| test_direct_commands.py | Модуль локального бота. | CommandTests |
 | test_execution_permissions.py | Модуль локального бота. | ExecutionPermissionsTests |
 | test_export_task_trace.py | Модуль локального бота. | event, TraceTests |
 | test_gonka_agents.py | Модуль локального бота. | Response, Session, HelpersTest |
@@ -91,7 +93,7 @@
 | test_youtube_sources.py | Модуль локального бота. | YouTubeTests |
 | text_providers.py | Explicit text-only providers. Secrets never appear in diagnostics or URLs. | env_key, model_options, model_for, requires_personal, refresh_prices, settings |
 | text_skill_library.py | Select local skill instructions for a text-only provider; never execute helpers. | tokens, load, command, select, bundle, audit |
-| usage_stats.py | Private numerical telemetry. Owner-only commands; no prompts, keys or raw logs. | db, identifier, normalize, begin, finish, record_call, safe_call, capture_codex, stamp, import_durations, totals, number, token_lines, action_summary, duration, queue_created, task_report, report, command, prepare_notification, pending_notifications, notification_inflight, notify_owner, safe_begin, safe_finish, recover_interrupted |
+| usage_stats.py | Private numerical telemetry. Owner-only commands; no prompts, keys or raw logs. | db, identifier, normalize, begin, finish, record_call, safe_call, capture_codex, stamp, import_durations, totals, number, token_lines, action_summary, duration, queue_created, task_report, report, command, configure_owner_notifications, prepare_notification, pending_notifications, notification_inflight, notify_owner, safe_begin, safe_finish, recover_interrupted |
 | vk_sources.py | Bounded public VK clip/video input: local speech, sampled frames, Knyazev text analysis. | video_ids, download, sample_frames, analyse, prepare |
 | voice_preferences.py | Persistent reply voice preference; incoming speech recognition stays enabled. | observe, command, allowed |
 | youtube_sources.py | Free transcript-first YouTube input, bounded local ASR fallback, per-user cache. | check_dependencies, video_ids, caption_text, api_transcript, ytdlp, fetch, prepare |
