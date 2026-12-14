@@ -1,5 +1,6 @@
 import base64,datetime,hashlib,json,os,pathlib,re,shutil,subprocess,sys,time
-payload=json.load(sys.stdin)
+print('SSH connected. Reading configuration.',flush=True)
+payload=json.loads(sys.stdin.readline())
 allowed={'main.mjs','dialog.mjs','store.mjs','ai.mjs'}
 if set(payload['files'])!=allowed:raise SystemExit('Unexpected package files')
 node=shutil.which('node')
@@ -11,18 +12,21 @@ import urllib.request,urllib.error
 def request_json(url,body=None,headers=None):
  try:
   req=urllib.request.Request(url,data=json.dumps(body).encode() if body is not None else None,headers={'Content-Type':'application/json',**(headers or {})})
-  with urllib.request.urlopen(req,timeout=45) as r:return json.load(r)
+  with urllib.request.urlopen(req,timeout=25) as r:return json.load(r)
  except urllib.error.HTTPError as e:raise SystemExit('Provider HTTP '+str(e.code)+'. Check key, model or balance; no configuration changed.')
  except Exception:raise SystemExit('Provider connection failed from RUVDS. No configuration changed; credentials not printed.')
 telegram='https://api.telegram.org/bot'+payload['token']+'/'
+print('Checking Telegram identity (up to 25 seconds).',flush=True)
 me=request_json(telegram+'getMe')
 if not me.get('ok') or me.get('result',{}).get('username','').lower()!='engineer_sys_bot':raise SystemExit('Wrong bot token. No configuration changed.')
+print('Checking Telegram webhook.',flush=True)
 info=request_json(telegram+'getWebhookInfo')
 if not info.get('ok') or info.get('result',{}).get('url'):raise SystemExit('Existing webhook or Telegram error. Nothing replaced.')
 print('Telegram identity verified on RUVDS.',flush=True)
 reserve_models=list(dict.fromkeys([payload.get('fallbackModel',''),*payload.get('fallbackModels','qwen/qwen3.8-flash,qwen/qwen3.8-omni-flash').split(',')]))[:3]
 if payload.get('fallbackEndpoint'):
  if payload['fallbackEndpoint']!='https://rus-gpt.com/api/v1/chat/completions':raise SystemExit('Unsupported reserve endpoint; no configuration changed.')
+ print('Checking reserve model prices.',flush=True)
  catalog=request_json('https://rus-gpt.com/api/v1/models').get('data',[])
  for model_id in reserve_models:
   m=next((m for m in catalog if m.get('id')==model_id),{});p=m.get('pricing',{});units=p.get('units',{})
@@ -31,6 +35,7 @@ if payload.get('fallbackEndpoint'):
 for title,ep,model,keyname in [('Gonka','aiEndpoint','aiModel','aiKey'),('Rus-GPT','fallbackEndpoint','fallbackModel','fallbackKey')]:
  if not payload.get(ep):continue
  if not payload[ep].startswith('https://'):raise SystemExit('HTTPS provider endpoint required')
+ print('Testing '+title+' (up to 25 seconds).',flush=True)
  answer=request_json(payload[ep],{'model':payload[model],'max_tokens':256,'messages':[{'role':'user','content':'Reply with the single word OK. This is a technical connection test.'}]},{'Authorization':'Bearer '+payload[keyname]})
  content=answer.get('choices',[{}])[0].get('message',{}).get('content','')
  if not content:raise SystemExit(title+' returned no answer. Check selected model. No configuration changed.')
