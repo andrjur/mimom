@@ -1,0 +1,84 @@
+{
+  "name": "С позиции инженера | локальная демонстрация",
+  "active": false,
+  "nodes": [
+    {
+      "parameters": {
+        "httpMethod": "POST",
+        "path": "engineer-preview",
+        "responseMode": "responseNode",
+        "options": {}
+      },
+      "id": "entry",
+      "name": "Preview webhook",
+      "type": "n8n-nodes-base.webhook",
+      "typeVersion": 2,
+      "position": [
+        200,
+        300
+      ],
+      "webhookId": "engineer-preview-local"
+    },
+    {
+      "parameters": {
+        "jsCode": "// Preview only. Stateless, no provider calls, no persistence, no Telegram transport.\nconst b = $input.first().json.body || $input.first().json;\nconst reply=(state,message,extra={})=>[{json:{version:'0.1-preview',state,message,needs_human:false,...extra}}];\nconst methods={\n result:{label:'Уточнить результат',note:'Общая письменная проба.',q:['Что произошло в одном недавнем эпизоде?','Что ты хочешь сделать вместо привычного хода?','Какой доступный ресурс поможет?']},\n parts:{label:'Согласовать два желания',note:'Желания рассматриваются как точки зрения, без буквальных личностей.',q:['В какой ситуации желания сталкиваются?','Я хочу…','Я также хочу…','Какие три варианта могли бы учитывать оба желания?']},\n state:{label:'AGROW + АР: общая проба',note:'Точный исходный протокол не подключён. Не является воспроизведением AGROW+АР.',q:['Что хочется сделать чуть легче?','Какое состояние тебе было бы сейчас достаточно?','На что можно опереться? Можно пропустить воспоминания.','Выбираешь ли ты эту задачу сейчас? Можно отказаться.']},\n center:{label:'Центрирование: общая проба',note:'Полная инструкция Дримера не подключена. Можно посмотреть вокруг, отметить внешние предметы. Работа с телом необязательна, дыхание обычное.',q:['Какую небольшую ситуацию ты хочешь рассмотреть?','Что замечаешь вокруг? Можно написать «пропускаю».','Что поможет следующему маленькому шагу?']},\n rehearse:{label:'Собрать и отрепетировать шаг',note:'Обычная репетиция, без необходимости визуализации.',q:['Что предстоит сделать?','Какой вариант хочется попробовать?','Какая первая реплика или действие?','Что стоит учесть, чтобы попытка оставалась посильной?']}\n};\nconst tail=['Какой маленький шаг ты выбираешь?','Когда попробуешь?','По чему проверишь результат?','Какова граница времени и остановки?'];\nif(!b || typeof b!=='object' || Array.isArray(b))return reply('error','Ожидается JSON-объект.',{httpStatus:400});\nif(b.action==='stop'||b.action==='reset')return reply('choose_method','Проба остановлена. В демонстрации нет сохранённого журнала и напоминаний.',{draft:null,choices:Object.keys(methods)});\nif(b.action==='start')return reply('choose_method','Выбери удобный вход. Метафора необязательна.',{choices:Object.entries(methods).map(([id,m])=>({id,label:m.label})),metaphor_ids:['neutral','engineer','king','parent','director','owner','conductor','captain','editor','gardener','dispatcher']});\nif(!Object.hasOwn(methods,b.method_id))return reply('error','Неизвестный маршрут. Вернись к выбору.',{httpStatus:400});\nconst m=methods[b.method_id],q=[...m.q,...tail];\nif(b.action==='choose')return reply('practice',m.note+'\\n'+q[0],{method_id:b.method_id,index:0,draft:[]});\nif(b.action!=='answer')return reply('error','Неизвестное действие.',{httpStatus:400});\nif(!Number.isInteger(b.index)||b.index<0||b.index>=q.length||!Array.isArray(b.draft)||b.draft.length!==b.index||b.draft.some(x=>!x||typeof x.answer!=='string'||x.answer.length>1800))return reply('error','Некорректное состояние пробы. Начни маршрут заново.',{httpStatus:400});\nconst a=typeof b.answer==='string'?b.answer.trim():'';\nif(!a||a.length>1800)return reply('error','Нужен ответ длиной от 1 до 1800 символов. Можно написать «пропускаю» или остановиться.',{httpStatus:400});\n// Limited demonstration heuristic, not a complete safety assessment.\nif(/хочу умереть|убить себя|сейчас причиню себе вред|сейчас убью/i.test(a))return reply('safety_stop','Остановим упражнение. Сейчас важнее твоя безопасность. Если опасность непосредственная, обратись в местную экстренную службу или к человеку рядом, который может оставаться с тобой. Нужна ли тебе срочная живая помощь?',{needs_human:true});\nconst draft=[...b.draft,{question:q[b.index],answer:a}];\nif(b.index===q.length-1)return reply('export_or_finish','Запись собрана. После попытки добавь факт, неожиданность и следующее решение. В этом workflow данные не сохраняются.',{method_id:b.method_id,draft,choices:['finish','start'],reminders_enabled:false});\nreturn reply(b.index+1>=m.q.length?'plan':'practice',q[b.index+1],{method_id:b.method_id,index:b.index+1,draft});"
+      },
+      "id": "route",
+      "name": "Preview state handler",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        440,
+        300
+      ]
+    },
+    {
+      "parameters": {
+        "respondWith": "json",
+        "responseBody": "={{ $json }}",
+        "options": {
+          "responseCode": "={{ $json.httpStatus || 200 }}"
+        }
+      },
+      "id": "reply",
+      "name": "Preview response",
+      "type": "n8n-nodes-base.respondToWebhook",
+      "typeVersion": 1.4,
+      "position": [
+        680,
+        300
+      ]
+    }
+  ],
+  "connections": {
+    "Preview webhook": {
+      "main": [
+        [
+          {
+            "node": "Preview state handler",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Preview state handler": {
+      "main": [
+        [
+          {
+            "node": "Preview response",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "settings": {
+    "executionOrder": "v1",
+    "saveDataErrorExecution": "none",
+    "saveDataSuccessExecution": "none",
+    "saveManualExecutions": false
+  },
+  "pinData": {}
+}
