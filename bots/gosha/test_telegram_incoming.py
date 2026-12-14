@@ -53,9 +53,10 @@ class IncomingAuditTests(unittest.TestCase):
                'proactive': Mock(),
                'authorized': lambda uid: False, 'log_poll': lambda *a: None,
                'state': {'owner': 1}, 'time': __import__('time'),
-               'hashlib': __import__('hashlib')}
+               'hashlib': __import__('hashlib'), 'ROOT': Path(__file__).parent, 'send': Mock()}
         exec(compile(ast.Module(body=[node], type_ignores=[]), '<isolated>', 'exec'), env)
-        env['process_update'](self.sample())
+        with patch('demo_assistant.route',return_value=False):
+            env['process_update'](self.sample())
         self.assertEqual(len(events), 1)
 
     def test_report_includes_visitor_without_granting_access(self):

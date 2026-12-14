@@ -817,7 +817,12 @@ def process_update(update):
     secret_user = (secret_msg.get('from') or {}).get('id')
     secret_chat = secret_msg.get('chat') or {}
     secret_text = (secret_msg.get('text') or secret_msg.get('caption') or '').strip()
+    if secret_text.startswith(('rusgpt-', '/rusgpt key ')) and not authorized(secret_user):
+        return
     import direct_commands
+    import demo_assistant
+    if state.get('owner') and (not authorized(secret_user) or direct_commands.command(secret_text)[0]=='/demo') and demo_assistant.route(ROOT, update, authorized, send, state.get('owner')):
+        return
     if state.get('owner') and direct_commands.handles(secret_text):
         with state_lock:
             reply = direct_commands.handle(state, secret_user, secret_chat.get('id'),

@@ -1,6 +1,6 @@
 # Gosha source map / Карта исходников
 
-93 Python files. Runtime data and private credentials are excluded.
+95 Python files. Runtime data and private credentials are excluded.
 
 | File | Purpose | Classes and functions |
 |---|---|---|
@@ -24,6 +24,7 @@
 | crm_backup.py | Private local CRM snapshots with pagination. No bot tokens in the backup. | backup |
 | crm_bot.py | Limited CRM command client. Credentials never enter model prompts. | matches, parse, NoRedirect, handle, request |
 | crm_service.py | Persistent CRM queue, independent of model execution and quotas. | CrmService |
+| demo_assistant.py | Bounded public text demo with isolated storage, quotas and no agent tools. | clipped, packet, Demo, service, route |
 | deploy_crm.py | Build and deploy CRM workflows using native data tables, no owner API key in workflows. | api, config, ensure_tables, Workflow, data_pipeline, control_workflow, worker_workflow, deploy |
 | diagnose_gosha.py | Read-only native-account diagnostic. Never consumes Telegram updates. | diagnose |
 | direct_commands.py | Local help and access management, never delegated to a language model. | command, handles, role, valid_invite, handle |
@@ -65,6 +66,7 @@
 | test_context_budget.py | Модуль локального бота. | ContextBudgetTests |
 | test_context_history.py | Модуль локального бота. | HistoryTests |
 | test_crm.py | Модуль локального бота. | CrmTests |
+| test_demo_assistant.py | Модуль локального бота. | DemoTests |
 | test_direct_commands.py | Модуль локального бота. | CommandTests |
 | test_execution_permissions.py | Модуль локального бота. | ExecutionPermissionsTests |
 | test_export_task_trace.py | Модуль локального бота. | event, TraceTests |

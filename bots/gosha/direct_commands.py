@@ -66,7 +66,7 @@ def handle(state, uid, chat_id, chat_type, text, save):
         extra = ''
         if access in ('owner','admin'):
             extra = '\n\nУправление доступом:\n/invite: одноразовый код на 15 минут\n/invite cancel: отменить действующий код\n/users: подключённые пользователи\n/admins: администраторы\n/revoke ID: отозвать доступ пользователя'
-        if access == 'owner': extra += '\n/admin ID: назначить подключённого пользователя администратором\n/unadmin ID: снять роль администратора'
+        if access == 'owner': extra += '\n/admin ID: назначить подключённого пользователя администратором\n/unadmin ID: снять роль администратора\n/demo stats: расход публичного демо\n/demo on или /demo off: включить или остановить приём демозапросов'
         return HELP+extra
     if head == '/tools': return TOOLS
     if access not in ('owner','admin'): return 'Эта команда доступна владельцу и администраторам.'
