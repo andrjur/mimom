@@ -1,11 +1,13 @@
+import {createTelegramFetch} from './telegram.mjs';
 import {handleAI} from './ai.mjs';
 import fs from 'node:fs';import path from 'node:path';import {openStore} from './store.mjs';import {handle} from './dialog.mjs';
 const token=process.env.ENGINEER_TELEGRAM_BOT_TOKEN,key=process.env.ENGINEER_SESSION_SECRET;
 if(!token||!key)throw Error('Missing bot credentials; run protected setup');
 const dir=process.env.STATE_DIRECTORY||process.env.ENGINEER_STATE_DIRECTORY;if(!dir)throw Error('State directory must be configured');fs.mkdirSync(dir,{recursive:true,mode:0o700});
 const lock=path.join(dir,'process.lock');try{const fd=fs.openSync(lock,'wx',0o600);fs.writeFileSync(fd,String(process.pid));fs.closeSync(fd)}catch{let pid=Number(fs.readFileSync(lock,'utf8'));let alive=true;try{process.kill(pid,0)}catch(e){if(e.code==='ESRCH')alive=false}if(alive)throw Error('Another instance owns the state lock');fs.unlinkSync(lock);fs.writeFileSync(lock,String(process.pid),{flag:'wx',mode:0o600})}
+const telegramFetch=createTelegramFetch(process.env.ENGINEER_TELEGRAM_PROXY);
 const store=openStore(path.join(dir,'state.enc'),key);let db=store.load(),running=true;
-async function api(method,body){let r;try{r=await fetch('https://api.telegram.org/bot'+token+'/'+method,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(body),signal:AbortSignal.timeout(method==='getUpdates'?45000:15000)});}catch{throw Error('telegram_network')};let d;try{d=await r.json()}catch{throw Error('telegram_response')};if(!d.ok){let e=Error('telegram_'+d.error_code);e.retry=d.parameters?.retry_after;throw e}return d.result}
+async function api(method,body){let r;try{r=await telegramFetch('https://api.telegram.org/bot'+token+'/'+method,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(body),signal:AbortSignal.timeout(method==='getUpdates'?45000:15000)});}catch{throw Error('telegram_network')};let d;try{d=await r.json()}catch{throw Error('telegram_response')};if(!d.ok){let e=Error('telegram_'+d.error_code);e.retry=d.parameters?.retry_after;throw e}return d.result}
 function cleanup(){for(const [id,u]of Object.entries(db.users))if(Date.now()-u.touched>30*86400000){delete db.users[id];db.outbox=db.outbox.filter(x=>String(x.chat_id)!==id)}}
 const sleep=ms=>new Promise(r=>setTimeout(r,ms));
 function stop(){running=false;try{store.save(db)}catch{}try{fs.unlinkSync(lock)}catch{}process.exit(0)}process.on('SIGTERM',stop);process.on('SIGINT',stop);

@@ -1,22 +1,27 @@
 import base64,datetime,hashlib,json,os,pathlib,re,shutil,subprocess,sys,time
 print('SSH connected. Reading configuration.',flush=True)
 payload=json.loads(sys.stdin.readline())
-allowed={'main.mjs','dialog.mjs','store.mjs','ai.mjs'}
+allowed={'main.mjs','dialog.mjs','store.mjs','ai.mjs','telegram.mjs'}
 if set(payload['files'])!=allowed:raise SystemExit('Unexpected package files')
 node=shutil.which('node')
 if not node or node.startswith('/root/') or int(subprocess.check_output([node,'--version']).decode().strip().lstrip('v').split('.')[0])<18:raise SystemExit('Node.js >=18 in /usr/bin or /usr/local/bin is required. No settings changed.')
 if not re.fullmatch(r'\d+:[A-Za-z0-9_-]{20,}',payload['token']):raise SystemExit('Invalid token format')
 
-import urllib.request,urllib.error
+import urllib.request,urllib.error,urllib.parse
+TELEGRAM_PROXY='http://127.0.0.1:18081'
+# Telegram must use the existing private outbound proxy; model APIs stay direct.
+subprocess.run([node,'-e',"const u=require('undici');if(!u.ProxyAgent||!u.fetch)process.exit(1)"],check=True,stdout=subprocess.DEVNULL)
 
 def request_json(url,body=None,headers=None):
  try:
   req=urllib.request.Request(url,data=json.dumps(body).encode() if body is not None else None,headers={'Content-Type':'application/json',**(headers or {})})
-  with urllib.request.urlopen(req,timeout=25) as r:return json.load(r)
+  proxy={'https':TELEGRAM_PROXY} if urllib.parse.urlsplit(url).hostname=='api.telegram.org' else {}
+  opener=urllib.request.build_opener(urllib.request.ProxyHandler(proxy))
+  with opener.open(req,timeout=25) as r:return json.load(r)
  except urllib.error.HTTPError as e:raise SystemExit('Provider HTTP '+str(e.code)+'. Check key, model or balance; no configuration changed.')
  except Exception:raise SystemExit('Provider connection failed from RUVDS. No configuration changed; credentials not printed.')
 telegram='https://api.telegram.org/bot'+payload['token']+'/'
-print('Checking Telegram identity (up to 25 seconds).',flush=True)
+print('Checking Telegram identity through existing private proxy (up to 25 seconds).',flush=True)
 me=request_json(telegram+'getMe')
 if not me.get('ok') or me.get('result',{}).get('username','').lower()!='engineer_sys_bot':raise SystemExit('Wrong bot token. No configuration changed.')
 print('Checking Telegram webhook.',flush=True)
@@ -58,6 +63,7 @@ if env.exists():
    try:values[k]=json.loads(v)
    except:values[k]=v
 values['ENGINEER_TELEGRAM_BOT_TOKEN']=payload['token']
+values['ENGINEER_TELEGRAM_PROXY']=TELEGRAM_PROXY
 values.setdefault('ENGINEER_SESSION_SECRET',os.urandom(32).hex())
 if not re.fullmatch('[a-fA-F0-9]{64}',values['ENGINEER_SESSION_SECRET']):raise SystemExit('Existing state key has invalid format; not replaced')
 if payload.get('aiEndpoint'):
@@ -73,7 +79,7 @@ with os.fdopen(fd,'w') as f:
 os.chmod(tmp,0o600);os.replace(tmp,env)
 unit=pathlib.Path('/etc/systemd/system/indikov-engineer.service')
 old=unit.read_text() if unit.exists() else None
-unit.write_text('[Unit]\nDescription=Indikov engineer private Telegram bot\nAfter=network-online.target\nWants=network-online.target\n\n[Service]\nType=simple\nDynamicUser=yes\nStateDirectory=indikov-engineer\nStateDirectoryMode=0700\nUMask=0077\nEnvironmentFile=/etc/indikov/engineer.env\nExecStart='+node+' '+str(release/'main.mjs')+'\nRestart=on-failure\nRestartPreventExitStatus=78\nRestartSec=10\nNoNewPrivileges=yes\nPrivateTmp=yes\nProtectSystem=strict\nProtectHome=yes\nRestrictAddressFamilies=AF_INET AF_INET6 AF_UNIX\n\n[Install]\nWantedBy=multi-user.target\n')
+unit.write_text('[Unit]\nDescription=Indikov engineer private Telegram bot\nAfter=network-online.target indikov-bot-proxy.service\nRequires=indikov-bot-proxy.service\nWants=network-online.target\n\n[Service]\nType=simple\nDynamicUser=yes\nStateDirectory=indikov-engineer\nStateDirectoryMode=0700\nUMask=0077\nEnvironmentFile=/etc/indikov/engineer.env\nExecStart='+node+' '+str(release/'main.mjs')+'\nRestart=on-failure\nRestartPreventExitStatus=78\nRestartSec=10\nNoNewPrivileges=yes\nPrivateTmp=yes\nProtectSystem=strict\nProtectHome=yes\nRestrictAddressFamilies=AF_INET AF_INET6 AF_UNIX\n\n[Install]\nWantedBy=multi-user.target\n')
 if old:(release/'previous-service.txt').write_text(old)
 subprocess.run(['systemctl','daemon-reload'],check=True)
 subprocess.run(['systemctl','enable','--now','indikov-engineer.service'],check=True,stdout=subprocess.DEVNULL)
