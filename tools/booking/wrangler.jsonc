@@ -1,0 +1,6 @@
+{
+ "name":"indikov-booking", "main":"worker.mjs", "compatibility_date":"2026-11-15",
+ "routes":[{"pattern":"indikov.ru/api/booking/*","zone_name":"indikov.ru"}],
+ "d1_databases":[{"binding":"DB","database_name":"indikov-typist","database_id":"34bc8d24-a344-453c-b3a9-fce95c220ad4"}],
+ "observability":{"enabled":false}
+}
