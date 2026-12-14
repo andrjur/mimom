@@ -5,6 +5,29 @@ if set(payload['files'])!=allowed:raise SystemExit('Unexpected package files')
 node=shutil.which('node')
 if not node or node.startswith('/root/') or int(subprocess.check_output([node,'--version']).decode().strip().lstrip('v').split('.')[0])<18:raise SystemExit('Node.js >=18 in /usr/bin or /usr/local/bin is required. No settings changed.')
 if not re.fullmatch(r'\d+:[A-Za-z0-9_-]{20,}',payload['token']):raise SystemExit('Invalid token format')
+
+import urllib.request,urllib.error
+
+def request_json(url,body=None,headers=None):
+ try:
+  req=urllib.request.Request(url,data=json.dumps(body).encode() if body is not None else None,headers={'Content-Type':'application/json',**(headers or {})})
+  with urllib.request.urlopen(req,timeout=45) as r:return json.load(r)
+ except urllib.error.HTTPError as e:raise SystemExit('Provider HTTP '+str(e.code)+'. Check key, model or balance; no configuration changed.')
+ except Exception:raise SystemExit('Provider connection failed from RUVDS. No configuration changed; credentials not printed.')
+telegram='https://api.telegram.org/bot'+payload['token']+'/'
+me=request_json(telegram+'getMe')
+if not me.get('ok') or me.get('result',{}).get('username','').lower()!='engineer_sys_bot':raise SystemExit('Wrong bot token. No configuration changed.')
+info=request_json(telegram+'getWebhookInfo')
+if not info.get('ok') or info.get('result',{}).get('url'):raise SystemExit('Existing webhook or Telegram error. Nothing replaced.')
+print('Telegram identity verified on RUVDS.',flush=True)
+for title,ep,model,keyname in [('Gonka','aiEndpoint','aiModel','aiKey'),('Rus-GPT','fallbackEndpoint','fallbackModel','fallbackKey')]:
+ if not payload.get(ep):continue
+ if not payload[ep].startswith('https://'):raise SystemExit('HTTPS provider endpoint required')
+ answer=request_json(payload[ep],{'model':payload[model],'max_tokens':256,'messages':[{'role':'user','content':'Reply with the single word OK. This is a technical connection test.'}]},{'Authorization':'Bearer '+payload[keyname]})
+ content=answer.get('choices',[{}])[0].get('message',{}).get('content','')
+ if not content:raise SystemExit(title+' returned no answer. Check selected model. No configuration changed.')
+ print(title+' test passed on RUVDS.',flush=True)
+
 root=pathlib.Path('/opt/indikov-engineer');root.mkdir(mode=0o755,exist_ok=True)
 release=root/('release-'+datetime.datetime.now(datetime.timezone.utc).strftime('%Y%m%dT%H%M%S'))
 release.mkdir(mode=0o755)
