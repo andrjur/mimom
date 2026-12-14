@@ -1,6 +1,6 @@
 import base64,datetime,hashlib,json,os,pathlib,re,shutil,subprocess,sys,time
 payload=json.load(sys.stdin)
-allowed={'main.mjs','dialog.mjs','store.mjs'}
+allowed={'main.mjs','dialog.mjs','store.mjs','ai.mjs'}
 if set(payload['files'])!=allowed:raise SystemExit('Unexpected package files')
 node=shutil.which('node')
 if not node or node.startswith('/root/') or int(subprocess.check_output([node,'--version']).decode().strip().lstrip('v').split('.')[0])<18:raise SystemExit('Node.js >=18 in /usr/bin or /usr/local/bin is required. No settings changed.')
@@ -27,6 +27,9 @@ if not re.fullmatch('[a-fA-F0-9]{64}',values['ENGINEER_SESSION_SECRET']):raise S
 if payload.get('aiEndpoint'):
  if not payload['aiEndpoint'].startswith('https://'):raise SystemExit('AI endpoint must use HTTPS')
  values.update(ENGINEER_AI_ENDPOINT=payload['aiEndpoint'],ENGINEER_AI_MODEL=payload['aiModel'],ENGINEER_AI_KEY=payload['aiKey'])
+if payload.get('fallbackEndpoint'):
+ if not payload['fallbackEndpoint'].startswith('https://'):raise SystemExit('Fallback endpoint must use HTTPS')
+ values.update(ENGINEER_AI_FALLBACK_ENDPOINT=payload['fallbackEndpoint'],ENGINEER_AI_FALLBACK_MODEL=payload['fallbackModel'],ENGINEER_AI_FALLBACK_KEY=payload['fallbackKey'])
 # Atomic secret installation, no token is sent to stdout or command arguments.
 tmp=config/'engineer.env.new';fd=os.open(str(tmp),os.O_WRONLY|os.O_CREAT|os.O_TRUNC,0o600)
 with os.fdopen(fd,'w') as f:
