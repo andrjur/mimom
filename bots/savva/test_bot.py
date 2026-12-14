@@ -224,6 +224,19 @@ class SavvaTests(unittest.TestCase):
         self.assertFalse(bot.work_once(self.store, self.env, telegram))
         with self.store.tx() as c:
             self.assertEqual(c.execute('SELECT message_id FROM sent').fetchone()[0], 123)
+        payload=telegram.call.call_args.args[1]
+        self.assertEqual(payload['parse_mode'],'HTML')
+
+    def test_legacy_partial_response_keeps_original_chunk_boundaries(self):
+        self.job()
+        with self.store.tx() as c:
+            c.execute("UPDATE jobs SET response=?,next_chunk=1 WHERE id=1", ('**'+('a'*4000)+'**',))
+            job=c.execute('SELECT * FROM jobs WHERE id=1').fetchone()
+        telegram=Mock(); telegram.call.return_value={'message_id':124}
+        bot.deliver(self.store,job,telegram)
+        payload=telegram.call.call_args.args[1]
+        self.assertNotIn('parse_mode',payload)
+        self.assertEqual(payload['text'],job['response'][3500:])
 
     def test_interrupted_generation_recovers_but_sending_becomes_unknown(self):
         self.job(ident=1); self.job(ident=2)

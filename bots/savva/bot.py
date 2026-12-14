@@ -170,6 +170,8 @@ class Store:
             for name in ('failure_code','finish_reason'):
                 if name not in {row[1] for row in c.execute('PRAGMA table_info(calls)')}:
                     c.execute('ALTER TABLE calls ADD COLUMN '+name+' TEXT')
+            if 'delivery_format' not in {row[1] for row in c.execute('PRAGMA table_info(jobs)')}:
+                c.execute("ALTER TABLE jobs ADD COLUMN delivery_format TEXT NOT NULL DEFAULT 'plain-v1'")
 
     @contextmanager
     def tx(self):
@@ -380,6 +382,7 @@ def generate(store, env, job, content, http=None):
             code = 'HTTP_'+str(error.code) if isinstance(error,RemoteError) else None
             if isinstance(error,ValueError) and str(error)=='empty_answer':code = 'empty_answer_'+str(finish_reason or 'no_finish_reason')
             if isinstance(error,urllib.error.URLError):code = 'network_'+type(error.reason).__name__
+            if isinstance(error,TimeoutError):code = 'model_http_timeout'
             record_usage(store, job['id'], provider, model, started, type(error).__name__, usage,failure_code=code,finish_reason=finish_reason)
     raise RuntimeError('all_providers_unavailable')
 
@@ -495,11 +498,18 @@ def dispatch(store, env, job, telegram):
 
 
 def deliver(store, job, telegram):
-    chunks = [job['response'][i:i+3500] for i in range(0, len(job['response']), 3500)]
+    formatted = job['delivery_format'] == 'html-v1'
+    if formatted:
+        import telegram_format
+        chunks = telegram_format.chunks(job['response'])
+    else:
+        chunks = [job['response'][i:i+3500] for i in range(0, len(job['response']), 3500)]
     for n in range(job['next_chunk'], len(chunks)):
         with store.tx() as c: c.execute("UPDATE jobs SET delivery='sending' WHERE id=?", (job['id'],))
         try:
-            result = telegram.call('sendMessage', {'chat_id': job['chat'], 'text': chunks[n], 'disable_web_page_preview': True})
+            payload = {'chat_id': job['chat'], 'text': chunks[n], 'disable_web_page_preview': True}
+            if formatted: payload['parse_mode'] = 'HTML'
+            result = telegram.call('sendMessage', payload)
             message_id = result.get('message_id')
             if not isinstance(message_id, int): raise ValueError('missing_message_id')
         except RemoteError as error:
@@ -529,7 +539,7 @@ def work_once(store, env, telegram):
     try:
         if not job['response']:
             answer = dispatch(store, env, job, telegram)
-            with store.tx() as c: c.execute('UPDATE jobs SET response=? WHERE id=?', (answer, job['id']))
+            with store.tx() as c: c.execute("UPDATE jobs SET response=?,delivery_format='html-v1' WHERE id=?", (answer, job['id']))
         with store.tx() as c: job = c.execute('SELECT * FROM jobs WHERE id=?', (job['id'],)).fetchone()
         deliver(store, job, telegram)
         with store.tx() as c:
