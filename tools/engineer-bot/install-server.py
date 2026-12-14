@@ -20,6 +20,14 @@ if not me.get('ok') or me.get('result',{}).get('username','').lower()!='engineer
 info=request_json(telegram+'getWebhookInfo')
 if not info.get('ok') or info.get('result',{}).get('url'):raise SystemExit('Existing webhook or Telegram error. Nothing replaced.')
 print('Telegram identity verified on RUVDS.',flush=True)
+reserve_models=list(dict.fromkeys([payload.get('fallbackModel',''),*payload.get('fallbackModels','qwen/qwen3.8-flash,qwen/qwen3.8-omni-flash').split(',')]))[:3]
+if payload.get('fallbackEndpoint'):
+ if payload['fallbackEndpoint']!='https://rus-gpt.com/api/v1/chat/completions':raise SystemExit('Unsupported reserve endpoint; no configuration changed.')
+ catalog=request_json('https://rus-gpt.com/api/v1/models').get('data',[])
+ for model_id in reserve_models:
+  m=next((m for m in catalog if m.get('id')==model_id),{});p=m.get('pricing',{});units=p.get('units',{})
+  if not (p.get('currency')=='RUB' and units.get('input')=='mtok' and units.get('output')=='mtok' and all(isinstance(p.get(k),(float,int)) and 0<=p[k]<=100 for k in ('input','output')) and 'text' in m.get('output_types',[])):raise SystemExit('Reserve price or model validation failed for '+model_id+'. No configuration changed.')
+ print('Reserve catalog verified: input and output each <=100 RUB per million tokens.',flush=True)
 for title,ep,model,keyname in [('Gonka','aiEndpoint','aiModel','aiKey'),('Rus-GPT','fallbackEndpoint','fallbackModel','fallbackKey')]:
  if not payload.get(ep):continue
  if not payload[ep].startswith('https://'):raise SystemExit('HTTPS provider endpoint required')
@@ -52,7 +60,7 @@ if payload.get('aiEndpoint'):
  values.update(ENGINEER_AI_ENDPOINT=payload['aiEndpoint'],ENGINEER_AI_MODEL=payload['aiModel'],ENGINEER_AI_KEY=payload['aiKey'])
 if payload.get('fallbackEndpoint'):
  if not payload['fallbackEndpoint'].startswith('https://'):raise SystemExit('Fallback endpoint must use HTTPS')
- values.update(ENGINEER_AI_FALLBACK_ENDPOINT=payload['fallbackEndpoint'],ENGINEER_AI_FALLBACK_MODEL=payload['fallbackModel'],ENGINEER_AI_FALLBACK_KEY=payload['fallbackKey'])
+ values.update(ENGINEER_AI_FALLBACK_ENDPOINT=payload['fallbackEndpoint'],ENGINEER_AI_FALLBACK_MODEL=payload['fallbackModel'],ENGINEER_AI_FALLBACK_KEY=payload['fallbackKey'],ENGINEER_AI_FALLBACK_MODELS=','.join(reserve_models[1:]))
 # Atomic secret installation, no token is sent to stdout or command arguments.
 tmp=config/'engineer.env.new';fd=os.open(str(tmp),os.O_WRONLY|os.O_CREAT|os.O_TRUNC,0o600)
 with os.fdopen(fd,'w') as f:
