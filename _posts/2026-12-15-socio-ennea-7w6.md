@@ -23,6 +23,15 @@ tool_label: Все статьи блога
 tool_url: /articles/
 ---
 
+<section id="video" aria-labelledby="video-title">
+<h2 id="video-title">Видео: записываемся за донейшн</h2>
+<video controls playsinline preload="metadata" width="1288" height="720" style="display:block;width:100%;height:auto;background:#173c42" aria-label="Рассказ Андрея о Социо-Эннеа типировании">
+<source src="/assets/video/socio-ennea-20261215.mp4" type="video/mp4">
+<a href="/assets/video/socio-ennea-20261215.mp4">Открыть видео</a>
+</video>
+<p><a href="/assets/video/socio-ennea-20261215.mp4">Открыть видео отдельно</a> · <a href="https://t.me/c/1699187898/237">Смотреть в Telegram</a></p>
+</section>
+
 Ко мне пришёл человек с любопытным противоречием. Обычно он легко увлекается, видит возможности, любит свободу и новые затеи. А иногда превращается в строгого проверяющего: всё не так, все делают неправильно, сейчас расскажу, как надо.
 
 И сам себе удивляется. Запрос можно передать так: **«Я же обычно совсем другой. Откуда во мне берётся этот зануда?»**
