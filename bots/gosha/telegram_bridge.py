@@ -424,9 +424,11 @@ def run(chat, prompt, attachment=None, voice_reply=False, approved_publication=N
                     transcript = transcribe(media, job / 'transcription', progress=lambda done, total:
                         record('transcription_progress', job=job.name, user=str(chat), completed=done, total=total))
                     if transcript:
-                        prompt += '\nРаспознанная речь из файла: ' + transcript
+                        from transcript_context import archive
+                        bounded = archive(transcript, job / 'transcription', scope_input)
+                        prompt += '\nРаспознанная речь из файла: ' + bounded
                         if scope_input == 'Обработай вложение и ответь по существу.' or local_audio:
-                            scope_input = transcript
+                            scope_input = bounded
                 except Exception:
                     log_error('job=' + job.name + ' speech recognition\n' + traceback.format_exc())
                     prompt += '\nАвтоматически распознать речь не удалось. При необходимости обработай файл доступными инструментами.'
@@ -459,7 +461,8 @@ def run(chat, prompt, attachment=None, voice_reply=False, approved_publication=N
                    characters=len(source_transcript))
         if source_transcript:
             stage = 'gonka helpers'
-            prompt += gonka_agents.enrich(chat, account, scope_input, source_transcript, job)
+            from transcript_context import excerpt
+            prompt += gonka_agents.enrich(chat, account, scope_input, excerpt(source_transcript,scope_input), job)
         stage = 'VK video analysis'
         vk_context, vk_transcript = vk_sources.prepare(scope_input, chat, job, transcribe)
         if vk_context:

@@ -69,9 +69,11 @@ def prepare(messages, inbound, transcription_dir, download, transcribe):
                 except Exception:
                     transcript = None
                 if transcript:
+                    from transcript_context import archive
                     entry['speech'] = 'transcribed'
-                    section.append('Распознанная речь из файла: ' + transcript)
-                    scope_text = (scope_text + '\n' + transcript).strip()
+                    bounded = archive(transcript, transcription_dir / str(number), prompt)
+                    section.append('Распознанная речь из файла: ' + bounded)
+                    scope_text = (scope_text + '\n' + bounded).strip()
                 else:
                     entry['speech'] = 'unavailable'
                     section.append('Автоматически распознать речь не удалось. Исходный файл сохранён, обработай его доступными инструментами.')

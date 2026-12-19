@@ -1,6 +1,6 @@
 # Gosha source map / Карта исходников
 
-95 Python files. Runtime data and private credentials are excluded.
+98 Python files. Runtime data and private credentials are excluded.
 
 | File | Purpose | Classes and functions |
 |---|---|---|
@@ -40,6 +40,7 @@
 | pdf_audio.py | Read PDF pages and send a visible JPEG plus audio for each page. | send_audio, send_picture, read_pdf |
 | personal_corpus.py | Read-only, account-bound source material shared by that account's scopes. | words, prompt_context |
 | piper_voice.py | Модуль локального бота. | synthesize |
+| prepare_source.py | Local source intake: provided transcript, YouTube captions/cache, or local ASR. | main |
 | primary_recovery.py | Read real Codex reset windows without a model turn; label provisional answers. | PrimaryDeferred, read_limits, reset_plan, plan, known_exhausted, reserve_label |
 | proactive.py | Persistent personal reminders and owner-only incoming-message notifications. | Proactive |
 | prompt_lessons.py | Account-bound prompt practice routed through the existing durable task queue. | compact_prompt, finish_text, next_run, configure, recent_tasks, build_prompt, dispatch |
@@ -89,12 +90,14 @@
 | test_telegram_rich.py | Модуль локального бота. | RichTests |
 | test_text_providers.py | Модуль локального бота. | ProviderTests |
 | test_text_skill_library.py | Модуль локального бота. | LibraryTests |
+| test_transcript_context.py | Модуль локального бота. | TranscriptTests |
 | test_usage_stats.py | Модуль локального бота. | UsageTests |
 | test_vk_sources.py | Модуль локального бота. | VKSourceTests |
 | test_voice_preferences.py | Модуль локального бота. | VoicePreferencesTests |
 | test_youtube_sources.py | Модуль локального бота. | YouTubeTests |
 | text_providers.py | Explicit text-only providers. Secrets never appear in diagnostics or URLs. | env_key, model_options, model_for, requires_personal, refresh_prices, settings |
 | text_skill_library.py | Select local skill instructions for a text-only provider; never execute helpers. | tokens, load, command, select, bundle, audit |
+| transcript_context.py | Bound source text in model context; retain the complete original on disk. | excerpt, archive |
 | usage_stats.py | Private numerical telemetry. Owner-only commands; no prompts, keys or raw logs. | db, identifier, normalize, begin, finish, record_call, safe_call, capture_codex, stamp, import_durations, totals, number, token_lines, action_summary, duration, queue_created, task_report, report, command, configure_owner_notifications, prepare_notification, pending_notifications, notification_inflight, notify_owner, safe_begin, safe_finish, recover_interrupted |
 | vk_sources.py | Bounded public VK clip/video input: local speech, sampled frames, Knyazev text analysis. | video_ids, download, sample_frames, analyse, prepare |
 | voice_preferences.py | Persistent reply voice preference; incoming speech recognition stays enabled. | observe, command, allowed |

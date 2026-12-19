@@ -49,6 +49,13 @@ class YouTubeTests(unittest.TestCase):
         result = yt.fetch('hpQFME4jgrw', 2, self.job, Mock(), self.root, api, Mock())
         self.assertEqual(result['text'], 'second')
 
+    def test_browser_handoff_can_precede_expensive_audio_download(self):
+        api=Mock(side_effect=RuntimeError());download=Mock(side_effect=RuntimeError());asr=Mock()
+        result=yt.fetch('hpQFME4jgrw',1,self.job,asr,self.root,api,download,allow_asr=False)
+        self.assertEqual(result['source'],'unavailable')
+        asr.assert_not_called();self.assertEqual(download.call_count,1)
+        self.assertFalse(download.call_args.args[2])
+
     def test_browser_failure_manifest_without_raw_exception_secrets(self):
         bad = Mock(side_effect=RuntimeError('secret-token-value'))
         result = yt.fetch('hpQFME4jgrw', 1, self.job, bad, self.root, bad, bad)
